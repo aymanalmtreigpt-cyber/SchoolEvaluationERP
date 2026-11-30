@@ -11,6 +11,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*" MinHeight="180"/>
                 </Grid.RowDefinitions>
 
@@ -89,7 +90,16 @@
                     </WrapPanel>
                 </Border>
 
-                <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
+                <Border x:Name="BadgeIncentiveMonthLock" Grid.Row="2"
+                        Visibility="Collapsed"
+                        Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1.5"
+                        CornerRadius="8" Padding="12,7" Margin="0,0,0,8">
+                    <TextBlock x:Name="TxtIncentiveMonthLock"
+                               Text="🔒 هذا الشهر معتمد ومغلق نهائياً — للقراءة فقط"
+                               FontSize="12.5" FontWeight="Bold" Foreground="#B91C1C" TextWrapping="Wrap"/>
+                </Border>
+
+                <WrapPanel Grid.Row="3" Orientation="Horizontal" Margin="0,0,0,8">
                     <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,8,6" MinWidth="155">
                         <StackPanel>
                             <TextBlock Text="إجمالي الفئات المنشأة" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -119,7 +129,7 @@
                     </Border>
                 </WrapPanel>
 
-                <DataGrid Grid.Row="3" x:Name="GridCategoryIncentives"
+                <DataGrid Grid.Row="4" x:Name="GridCategoryIncentives"
                           CanUserSortColumns="False"
                           SelectionMode="Extended"
                           SelectionUnit="FullRow"

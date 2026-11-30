@@ -47,7 +47,7 @@
             </WrapPanel>
         </Border>
 
-        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0" FontSize="14">
+        <TabControl x:Name="MainMasterTabControl" Grid.Row="1" Background="Transparent" BorderThickness="0" FontSize="14">
 
             <!-- التبويب الأول: الفروع والهيكل التنظيمي -->
             <TabItem Header="  🏢 1. الفروع والهيكل التنظيمي (الفئات / الوظائف / نوع الوظيفة)  " Padding="14,8" FontWeight="Bold">

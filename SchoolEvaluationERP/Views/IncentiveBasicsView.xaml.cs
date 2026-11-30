@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,27 +12,95 @@ using SchoolEvaluationERP.Services;
 
 namespace SchoolEvaluationERP.Views
 {
-    public partial class IncentiveBasicsView : UserControl
+    public partial class IncentiveBasicsView : UserControl, INotifyPropertyChanged, IUnsavedChangesGuard
     {
         private readonly IncentiveAndBalancingService _service = new();
         private readonly MasterDataService _masterDataService = new();
+        private readonly MonthlyPeriodConfigService _periodService = new();
         private List<CategoryIncentiveSettingRow> _rows = new();
         private bool _isInitializing;
+        private bool _isLoadingRows;
+        private bool _hasUnsavedChanges;
+        private int? _lastLoadedYear;
+        private int? _lastLoadedMonth;
+        private bool _isMonthLocked;
+        private string _lockedByUserName = string.Empty;
+        private DateTime? _lockedAt;
+        private DashboardNavigationRequest? _pendingNavRequest;
+
+        public bool HasUnsavedChanges => _hasUnsavedChanges && CanEditIncentives;
+
+        private void MarkIncentivesDirty()
+        {
+            if (_isInitializing || _isLoadingRows || !CanEditIncentives) return;
+            if (!_hasUnsavedChanges)
+            {
+                _hasUnsavedChanges = true;
+                UpdateSaveButtonDirtyLabel();
+            }
+        }
+
+        private void UpdateSaveButtonDirtyLabel()
+        {
+            if (BtnSaveCategoryIncentives == null) return;
+            BtnSaveCategoryIncentives.Content = HasUnsavedChanges
+                ? "💾 حفظ واعتماد حدود الحوافز للفئات *"
+                : "💾 حفظ واعتماد حدود الحوافز للفئات";
+        }
+
+        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
+        {
+            try
+            {
+                GridCategoryIncentives.CommitEdit(DataGridEditingUnit.Cell, true);
+                GridCategoryIncentives.CommitEdit(DataGridEditingUnit.Row, true);
+            }
+            catch { }
+
+            if (!HasUnsavedChanges)
+                return true;
+
+            var choice = UnsavedChangesPromptHelper.ShowSaveDiscardCancelPrompt(
+                "تعديلات غير محفوظة — أساسيات الحوافز",
+                "توجد تعديلات على حدود الحوافز للفئات لم يتم حفظها بعد.",
+                actionLabel);
+
+            if (choice == MessageBoxResult.Yes)
+            {
+                return await SaveCategoryIncentivesCoreAsync(showSuccessMessage: false);
+            }
+
+            if (choice == MessageBoxResult.No)
+            {
+                _hasUnsavedChanges = false;
+                UpdateSaveButtonDirtyLabel();
+                return true;
+            }
+
+            return false;
+        }
 
         private static Dictionary<int, (decimal MaxAmt, decimal MinAmt)>? _copiedIncentiveLimits;
         private static string _copiedSourcePeriodLabel = string.Empty;
 
-        public bool CanEditIncentives =>
+        public bool HasEditIncentivesPermission =>
             AuthService.CurrentSession?.HasPermission("IncentiveBasics", "update") == true ||
             AuthService.CurrentSession?.HasPermission("IncentiveBasics", "insert") == true ||
             AuthService.CurrentSession?.HasPermission("MasterData", "update") == true;
+
+        public bool CanEditIncentives => HasEditIncentivesPermission && !_isMonthLocked;
 
         public bool CanAllocateCategoryWeights =>
             AuthService.CurrentSession?.HasPermission("MasterData", "update") == true ||
             AuthService.CurrentSession?.HasPermission("MasterData", "insert") == true;
 
-        public IncentiveBasicsView()
+        public event PropertyChangedEventHandler? PropertyChanged;
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+
+        public IncentiveBasicsView(DashboardNavigationRequest? navRequest = null)
         {
+            _pendingNavRequest = navRequest;
             _isInitializing = true;
             InitializeComponent();
             DataContext = this;
@@ -52,10 +122,32 @@ namespace SchoolEvaluationERP.Views
             BtnApplyQuickToAll.IsEnabled = canEdit;
             TxtQuickMax.IsEnabled = canEdit;
             TxtQuickMin.IsEnabled = canEdit;
+            ChkRoundTo50.IsEnabled = !_isMonthLocked;
+
             if (BtnAllocateCategoryWeights != null)
             {
                 BtnAllocateCategoryWeights.Visibility = CanAllocateCategoryWeights ? Visibility.Visible : Visibility.Collapsed;
+                BtnAllocateCategoryWeights.IsEnabled = CanAllocateCategoryWeights && !_isMonthLocked;
             }
+
+            if (BadgeIncentiveMonthLock != null && TxtIncentiveMonthLock != null)
+            {
+                if (_isMonthLocked && CmbYear.SelectedItem is int year && CmbMonth.SelectedValue is int month)
+                {
+                    string mName = IncentiveCalculatorService.GetArabicMonthName(month);
+                    string datePart = _lockedAt.HasValue ? $" بتاريخ {_lockedAt.Value:yyyy-MM-dd hh:mm tt}" : string.Empty;
+                    string byPart = string.IsNullOrWhiteSpace(_lockedByUserName) ? "مدير النظام العام" : _lockedByUserName;
+                    TxtIncentiveMonthLock.Text =
+                        $"🔒 شهر ({mName} {year} م) معتمد ومغلق نهائياً{datePart} بواسطة ({byPart}) — الحقول مقفلة للقراءة فقط (يمكنك نسخ قيم الحوافز لشهر آخر).";
+                    BadgeIncentiveMonthLock.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    BadgeIncentiveMonthLock.Visibility = Visibility.Collapsed;
+                }
+            }
+
+            OnPropertyChanged(nameof(CanEditIncentives));
             UpdateCopyPasteButtonsState();
         }
 
@@ -79,17 +171,28 @@ namespace SchoolEvaluationERP.Views
             _isInitializing = true;
 
             int currentYear = DateTime.Now.Year;
-            CmbYear.ItemsSource = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
-            CmbYear.SelectedItem = currentYear;
+            int targetYear = _pendingNavRequest?.Year > 0 ? _pendingNavRequest.Year : currentYear;
+            int targetMonth = _pendingNavRequest?.Month is >= 1 and <= 12 ? _pendingNavRequest.Month : DateTime.Now.Month;
+
+            var years = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
+            if (!years.Contains(targetYear))
+            {
+                years.Add(targetYear);
+                years.Sort();
+            }
+
+            CmbYear.ItemsSource = years;
+            CmbYear.SelectedItem = targetYear;
 
             var months = MonthOptionItem.GetAllMonths();
             CmbMonth.ItemsSource = months;
-            CmbMonth.SelectedValue = DateTime.Now.Month;
+            CmbMonth.SelectedValue = targetMonth;
 
             ChkRoundTo50.IsChecked = AppConfigService.RoundToNearest50;
             TxtQuickMax.Text = "0";
             TxtQuickMin.Text = "0";
 
+            _pendingNavRequest = null;
             _isInitializing = false;
         }
 
@@ -102,54 +205,76 @@ namespace SchoolEvaluationERP.Views
                 return;
 
             bool round50 = ChkRoundTo50.IsChecked == true;
-            _rows = await _service.GetCategoriesIncentiveRowsAsync(year, month, round50);
-
-            if (preservedLimits != null && preservedLimits.Count > 0)
+            _isLoadingRows = true;
+            try
             {
-                foreach (var r in _rows)
+                var lockInfo = await _periodService.GetMonthLockStatusAsync(year, month);
+                _isMonthLocked = lockInfo.IsLocked;
+                _lockedByUserName = lockInfo.LockedBy;
+                _lockedAt = lockInfo.LockedAt;
+
+                _rows = await _service.GetCategoriesIncentiveRowsAsync(year, month, round50);
+
+                if (preservedLimits != null && preservedLimits.Count > 0)
                 {
-                    if (preservedLimits.TryGetValue(r.CategoryID, out var lim))
+                    foreach (var r in _rows)
                     {
-                        r.MaxIncentiveAmount = lim.MaxAmt;
-                        r.MinIncentiveAmount = lim.MinAmt;
+                        if (preservedLimits.TryGetValue(r.CategoryID, out var lim))
+                        {
+                            r.MaxIncentiveAmount = lim.MaxAmt;
+                            r.MinIncentiveAmount = lim.MinAmt;
+                        }
                     }
                 }
-            }
 
-            foreach (var r in _rows)
-            {
-                r.OnRowAmountsChanged = UpdateLiveGrandTotalsKpi;
-            }
-
-            if (preservedLimits == null)
-            {
-                if (_rows.Count > 0)
+                foreach (var r in _rows)
                 {
-                    TxtQuickMax.Text = _rows[0].MaxIncentiveText;
-                    TxtQuickMin.Text = _rows[0].MinIncentiveText;
+                    r.OnRowAmountsChanged = () =>
+                    {
+                        MarkIncentivesDirty();
+                        UpdateLiveGrandTotalsKpi();
+                    };
                 }
-                else
+
+                if (preservedLimits == null)
                 {
-                    TxtQuickMax.Text = "0";
-                    TxtQuickMin.Text = "0";
+                    _hasUnsavedChanges = false;
+                    if (_rows.Count > 0)
+                    {
+                        TxtQuickMax.Text = _rows[0].MaxIncentiveText;
+                        TxtQuickMin.Text = _rows[0].MinIncentiveText;
+                    }
+                    else
+                    {
+                        TxtQuickMax.Text = "0";
+                        TxtQuickMin.Text = "0";
+                    }
                 }
+
+                _lastLoadedYear = year;
+                _lastLoadedMonth = month;
+
+                GridCategoryIncentives.ItemsSource = null;
+                GridCategoryIncentives.ItemsSource = _rows;
+
+                if (selectCategoryId.HasValue && selectCategoryId.Value > 0)
+                {
+                    var match = _rows.FirstOrDefault(r => r.CategoryID == selectCategoryId.Value);
+                    if (match != null)
+                    {
+                        GridCategoryIncentives.SelectedItem = match;
+                        GridCategoryIncentives.ScrollIntoView(match);
+                    }
+                }
+
+                UpdateLiveGrandTotalsKpi();
+                ApplyPermissionsToControls();
+                UpdateSaveButtonDirtyLabel();
             }
-
-            GridCategoryIncentives.ItemsSource = null;
-            GridCategoryIncentives.ItemsSource = _rows;
-
-            if (selectCategoryId.HasValue && selectCategoryId.Value > 0)
+            finally
             {
-                var match = _rows.FirstOrDefault(r => r.CategoryID == selectCategoryId.Value);
-                if (match != null)
-                {
-                    GridCategoryIncentives.SelectedItem = match;
-                    GridCategoryIncentives.ScrollIntoView(match);
-                }
+                _isLoadingRows = false;
             }
-
-            UpdateLiveGrandTotalsKpi();
-            UpdateCopyPasteButtonsState();
         }
 
         private void UpdateLiveGrandTotalsKpi()
@@ -175,6 +300,31 @@ namespace SchoolEvaluationERP.Views
 
         private async void PeriodFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_isInitializing || !IsLoaded) return;
+
+            if (_lastLoadedYear.HasValue && _lastLoadedMonth.HasValue &&
+                CmbYear.SelectedItem is int newY && CmbMonth.SelectedValue is int newM &&
+                (newY != _lastLoadedYear.Value || newM != _lastLoadedMonth.Value) &&
+                HasUnsavedChanges)
+            {
+                int targetNewY = newY;
+                int targetNewM = newM;
+
+                // نعيد المؤشر مؤقتاً للشهر المعدل حتى يُحفظ في شهره الصحيح إذا اختار المستخدم (نعم)
+                _isInitializing = true;
+                CmbYear.SelectedItem = _lastLoadedYear.Value;
+                CmbMonth.SelectedValue = _lastLoadedMonth.Value;
+                _isInitializing = false;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تغيير السنة أو الشهر"))
+                    return;
+
+                _isInitializing = true;
+                CmbYear.SelectedItem = targetNewY;
+                CmbMonth.SelectedValue = targetNewM;
+                _isInitializing = false;
+            }
+
             await LoadCategoryIncentiveRowsAsync();
         }
 
@@ -191,6 +341,8 @@ namespace SchoolEvaluationERP.Views
 
         private async void BtnReloadMonthData_Click(object sender, RoutedEventArgs e)
         {
+            if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تحديث قراءات الشهر"))
+                return;
             await LoadCategoryIncentiveRowsAsync();
         }
 
@@ -283,6 +435,12 @@ namespace SchoolEvaluationERP.Views
 
         private async void BtnAllocateCategoryWeights_Click(object sender, RoutedEventArgs e)
         {
+            if (_isMonthLocked)
+            {
+                MessageBox.Show("لا يمكن تعديل تخصيص الدرجات لهذا الشهر لأنه معتمد ومغلق نهائياً.", "شهر مغلق", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             if (!CanAllocateCategoryWeights)
             {
                 MessageBox.Show("عذراً، لا تملك صلاحية تعديل توزيع درجات المقيمين في (1. صفحة الأساسيات).", "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -354,7 +512,7 @@ namespace SchoolEvaluationERP.Views
                 return false;
             }
 
-            if (minVal > maxVal && maxVal > 0m)
+            if (minVal > maxVal)
             {
                 MessageBox.Show("الحد الأدنى للحافز لا يمكن أن يكون أكبر من الحد الأعلى.", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
@@ -402,29 +560,45 @@ namespace SchoolEvaluationERP.Views
             UpdateLiveGrandTotalsKpi();
         }
 
-        private async void BtnSaveCategoryIncentives_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> SaveCategoryIncentivesCoreAsync(bool showSuccessMessage)
         {
             if (!CanEditIncentives)
             {
                 MessageBox.Show("عذراً، لا تملك صلاحية تعديل أساسيات الحوافز.", "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
 
             if (CmbYear.SelectedItem is not int year || CmbMonth.SelectedValue is not int month)
             {
                 MessageBox.Show("يرجى اختيار السنة والشهر أولاً.", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                return false;
             }
+
+            GridCategoryIncentives.CommitEdit(DataGridEditingUnit.Cell, true);
+            GridCategoryIncentives.CommitEdit(DataGridEditingUnit.Row, true);
 
             BtnSaveCategoryIncentives.IsEnabled = false;
             var (isSuccess, message) = await _service.SaveCategoriesIncentiveSettingsAsync(year, month, _rows);
-            BtnSaveCategoryIncentives.IsEnabled = true;
+            BtnSaveCategoryIncentives.IsEnabled = CanEditIncentives;
 
-            MessageBox.Show(
-                message,
-                isSuccess ? "تم حفظ حدود الحوافز" : "تنبيه التحقق من البيانات",
-                MessageBoxButton.OK,
-                isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            if (isSuccess)
+            {
+                _hasUnsavedChanges = false;
+                UpdateSaveButtonDirtyLabel();
+                if (showSuccessMessage)
+                {
+                    MessageBox.Show(message, "تم حفظ حدود الحوافز", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                return true;
+            }
+
+            MessageBox.Show(message, "تنبيه التحقق من البيانات", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        private async void BtnSaveCategoryIncentives_Click(object sender, RoutedEventArgs e)
+        {
+            await SaveCategoryIncentivesCoreAsync(showSuccessMessage: true);
         }
     }
 }

@@ -53,6 +53,7 @@ namespace SchoolEvaluationERP.Models
         public decimal MinIncentiveAmount { get; set; }
         public bool RoundToNearest50 { get; set; }
         public bool IsMonthLocked { get; set; }
+        public bool HasAnyCategoryIncentiveConfigured { get; set; }
         public string LockedByUserName { get; set; } = string.Empty;
         public DateTime? LockedAt { get; set; }
         public string EffectiveConfigPeriodLabel { get; set; } = string.Empty;

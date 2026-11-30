@@ -13,7 +13,7 @@ using SchoolEvaluationERP.Services;
 
 namespace SchoolEvaluationERP.Views
 {
-    public partial class ScoreEntryView : UserControl
+    public partial class ScoreEntryView : UserControl, IUnsavedChangesGuard
     {
         private const int FirstCriteriaColIndex = 5;
 
@@ -21,16 +21,18 @@ namespace SchoolEvaluationERP.Views
         private WeeklyEvaluationWorkspaceModel? _currentWorkspace;
         private WeeklyEntrySheetModel? _activeSheet;
         private bool _isSuppressingSelectionEvents;
+        private bool _isSuppressingSearchEvents;
         private bool _isReadOnlyMode;
         private bool _isHorizontalAdvance = true;
         private bool _hasUnsavedChanges;
         private TemplateSummaryDto? _lastLoadedTemplate;
         private int? _lastLoadedYear;
         private int? _lastLoadedMonth;
+        private DashboardNavigationRequest? _pendingNavRequest;
 
         public bool HasUnsavedChanges => _hasUnsavedChanges && !_isReadOnlyMode;
 
-        public bool ConfirmDiscardUnsavedChanges(string actionLabel = "مغادرة الصفحة")
+        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
         {
             try
             {
@@ -41,22 +43,23 @@ namespace SchoolEvaluationERP.Views
 
             if (!HasUnsavedChanges) return true;
 
-            var choice = MessageBox.Show(
-                $"⚠ تنبيه: توجد درجات تقييم قمت بتعديلها ولم يتم حفظها بعد!\n\n" +
-                $"هل تريد تجاهل التعديلات غير المحفوظة والمتابعة ({actionLabel})؟\n" +
-                "• اضغط (لا) للبقاء والضغط على زر الحفظ أولاً.\n" +
-                "• اضغط (نعم) لتجاهل التعديلات والمتابعة.",
-                "تعديلات غير محفوظة",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
+            var choice = UnsavedChangesPromptHelper.ShowSaveDiscardCancelPrompt(
+                "درجات تقييم غير محفوظة",
+                "توجد درجات تقييم قمت بإدخالها أو تعديلها ولم يتم حفظها بعد.",
+                actionLabel);
 
             if (choice == MessageBoxResult.Yes)
+            {
+                return await SaveMonthlyEvaluationCoreAsync(promptForPartialIfIncomplete: false, reloadAfterSave: false, showSuccessDialog: false);
+            }
+
+            if (choice == MessageBoxResult.No)
             {
                 _hasUnsavedChanges = false;
                 UpdateSaveButtonDirtyLabel();
                 return true;
             }
+
             return false;
         }
 
@@ -104,10 +107,13 @@ namespace SchoolEvaluationERP.Views
         private bool CanInsert => AuthService.CurrentSession?.HasPermission("ScoreEntry", "insert") == true;
         private bool CanUpdate => AuthService.CurrentSession?.HasPermission("ScoreEntry", "update") == true;
 
-        public ScoreEntryView()
+        public ScoreEntryView(DashboardNavigationRequest? navRequest = null)
         {
+            _pendingNavRequest = navRequest;
             _isSuppressingSelectionEvents = true;
             InitializeComponent();
+            PreviewKeyDown += UserControl_PreviewKeyDown;
+            GridWeeklyScores.PreviewKeyDown += GridWeeklyScores_PreviewKeyDown;
             _isSuppressingSelectionEvents = false;
             UpdateDirectionButtonsVisual();
 
@@ -147,26 +153,57 @@ namespace SchoolEvaluationERP.Views
             _isSuppressingSelectionEvents = true;
 
             int currentYear = DateTime.Now.Year;
+            int targetYear = _pendingNavRequest?.Year > 0 ? _pendingNavRequest.Year : currentYear;
+            int targetMonth = _pendingNavRequest?.Month is >= 1 and <= 12 ? _pendingNavRequest.Month : DateTime.Now.Month;
+
             var years = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
+            if (!years.Contains(targetYear))
+            {
+                years.Add(targetYear);
+                years.Sort();
+            }
+
             CmbYear.ItemsSource = years;
-            CmbYear.SelectedItem = currentYear;
+            CmbYear.SelectedItem = targetYear;
 
             var months = MonthOptionItem.GetAllMonths();
             CmbMonth.ItemsSource = months;
-            CmbMonth.SelectedValue = DateTime.Now.Month;
+            CmbMonth.SelectedValue = targetMonth;
 
-            var templates = await _service.GetActiveTemplatesForEntryAsync(evalYear: currentYear, evalMonth: DateTime.Now.Month);
+            var templates = await _service.GetActiveTemplatesForEntryAsync(evalYear: targetYear, evalMonth: targetMonth);
             CmbTemplate.ItemsSource = templates;
-
-            _isSuppressingSelectionEvents = false;
 
             if (templates.Count > 0)
             {
-                CmbTemplate.SelectedIndex = 0;
+                TemplateSummaryDto? targetTmpl = null;
+                if (_pendingNavRequest?.EvaluatorId is int navEvalId && navEvalId > 0)
+                {
+                    targetTmpl = templates.FirstOrDefault(t => t.EvaluatorID == navEvalId);
+                }
+                if (targetTmpl == null && _pendingNavRequest?.TemplateId is int navTmplId && navTmplId > 0)
+                {
+                    targetTmpl = templates.FirstOrDefault(t => t.TemplateID == navTmplId);
+                }
+
+                CmbTemplate.SelectedItem = targetTmpl ?? templates[0];
+                _isSuppressingSelectionEvents = false;
+
+                bool jumpToMissing = _pendingNavRequest?.JumpToFirstMissingEmployee == true;
+                _pendingNavRequest = null;
+
+                await LoadSelectedMonthWorkspaceAsync();
+
+                if (jumpToMissing && _currentWorkspace != null &&
+                    _currentWorkspace.Sheets.Any(s => s.EmployeeRows.Any(r => r.HasAnyEmptyCriteria)))
+                {
+                    BtnMissingScoresAlert_Click(this, new RoutedEventArgs());
+                }
             }
             else
             {
-                SetEmptyState("لا توجد قوالب تقييم منشأة بعد. يرجى إنشاء قالب تقييم في شاشة (2. قوالب التقييم) أولاً.");
+                _isSuppressingSelectionEvents = false;
+                _pendingNavRequest = null;
+                SetEmptyState("لا توجد قوالب تقييم منشأة بعد. يرجى إنشاء قالب تقييم في شاشة (3. قوالب التقييم) أولاً.");
             }
         }
 
@@ -175,6 +212,7 @@ namespace SchoolEvaluationERP.Views
             _hasUnsavedChanges = false;
             _currentWorkspace = null;
             _activeSheet = null;
+            ClearEmployeeSearch(suppressRefresh: true);
             TxtWorkspaceHeader.Text = message;
             BadgeMonthStatus.Visibility = Visibility.Collapsed;
             BtnMissingScoresAlert.Visibility = Visibility.Collapsed;
@@ -195,33 +233,56 @@ namespace SchoolEvaluationERP.Views
         private async void CmbTemplate_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_isSuppressingSelectionEvents) return;
-            if (!ConfirmDiscardUnsavedChanges("تغيير المقيم / القالب"))
+
+            var nextTemplate = CmbTemplate.SelectedItem as TemplateSummaryDto;
+            if (_lastLoadedTemplate != null && nextTemplate != null && nextTemplate.TemplateID != _lastLoadedTemplate.TemplateID && HasUnsavedChanges)
             {
                 _isSuppressingSelectionEvents = true;
                 CmbTemplate.SelectedItem = _lastLoadedTemplate;
                 _isSuppressingSelectionEvents = false;
-                return;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تغيير المقيم / القالب"))
+                    return;
+
+                _isSuppressingSelectionEvents = true;
+                CmbTemplate.SelectedItem = nextTemplate;
+                _isSuppressingSelectionEvents = false;
             }
+
+            ClearEmployeeSearch(suppressRefresh: true);
             await LoadSelectedMonthWorkspaceAsync();
         }
 
         private async void PeriodFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_isSuppressingSelectionEvents) return;
-            if (!ConfirmDiscardUnsavedChanges("تغيير السنة أو الشهر"))
+
+            if (_lastLoadedYear.HasValue && _lastLoadedMonth.HasValue &&
+                CmbYear.SelectedItem is int nextY && CmbMonth.SelectedValue is int nextM &&
+                (nextY != _lastLoadedYear.Value || nextM != _lastLoadedMonth.Value) &&
+                HasUnsavedChanges)
             {
                 _isSuppressingSelectionEvents = true;
-                if (_lastLoadedYear.HasValue) CmbYear.SelectedItem = _lastLoadedYear.Value;
-                if (_lastLoadedMonth.HasValue) CmbMonth.SelectedValue = _lastLoadedMonth.Value;
+                CmbYear.SelectedItem = _lastLoadedYear.Value;
+                CmbMonth.SelectedValue = _lastLoadedMonth.Value;
                 _isSuppressingSelectionEvents = false;
-                return;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تغيير السنة أو الشهر"))
+                    return;
+
+                _isSuppressingSelectionEvents = true;
+                CmbYear.SelectedItem = nextY;
+                CmbMonth.SelectedValue = nextM;
+                _isSuppressingSelectionEvents = false;
             }
+
+            ClearEmployeeSearch(suppressRefresh: true);
             await LoadSelectedMonthWorkspaceAsync();
         }
 
         private async void BtnReloadWorkspace_Click(object sender, RoutedEventArgs e)
         {
-            if (!ConfirmDiscardUnsavedChanges("تحديث الاستمارة")) return;
+            if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تحديث الاستمارة")) return;
             await LoadSelectedMonthWorkspaceAsync();
         }
 
@@ -244,7 +305,7 @@ namespace SchoolEvaluationERP.Views
             else
             {
                 _currentWorkspace = await _service.PrepareNewWorkspaceAsync(selectedTemplate.TemplateID, year, month);
-                _isReadOnlyMode = !CanInsert;
+                _isReadOnlyMode = !CanInsert || (_currentWorkspace?.IsMonthLocked == true) || (_currentWorkspace?.CanBeModified == false);
             }
 
             if (_currentWorkspace == null || _currentWorkspace.Sheets.Count == 0)
@@ -267,9 +328,16 @@ namespace SchoolEvaluationERP.Views
             if (_currentWorkspace == null) return;
             _activeSheet = sheet;
 
+            if (_currentWorkspace.IsMonthLocked)
+            {
+                _isReadOnlyMode = true;
+            }
+
             bool isExistingSavedRecord = _currentWorkspace.RecordID > 0;
-            bool canBeModifiedInSystem = _currentWorkspace.CanBeModified;
-            bool hasPermissionToEdit = isExistingSavedRecord ? (CanUpdate && canBeModifiedInSystem) : CanInsert;
+            bool canBeModifiedInSystem = _currentWorkspace.CanBeModified && !_currentWorkspace.IsMonthLocked;
+            bool hasPermissionToEdit = isExistingSavedRecord
+                ? (CanUpdate && canBeModifiedInSystem)
+                : (CanInsert && canBeModifiedInSystem);
             bool canEditNow = !_isReadOnlyMode && hasPermissionToEdit;
 
             string monthName = IncentiveCalculatorService.GetArabicMonthName(_currentWorkspace.EvalMonth);
@@ -348,6 +416,12 @@ namespace SchoolEvaluationERP.Views
 
         private void BtnUnlockSavedMonthEdit_Click(object sender, RoutedEventArgs e)
         {
+            if (_currentWorkspace == null || _currentWorkspace.IsMonthLocked)
+            {
+                MessageBox.Show("هذا الشهر معتمد ومغلق نهائياً ولا يمكن تعديل درجاته إلا بعد فك الإغلاق من مدير النظام.", "شهر مغلق", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             if (!CanUpdate)
             {
                 MessageBox.Show("عذراً، لا تملك صلاحية (تعديل) لتحديث درجات التقييمات المحفوظة.", "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -701,13 +775,21 @@ namespace SchoolEvaluationERP.Views
             });
 
 
-            GridWeeklyScores.ItemsSource = null;
-            GridWeeklyScores.ItemsSource = _activeSheet.EmployeeRows;
-
             foreach (var row in _activeSheet.EmployeeRows)
             {
                 row.PropertyChanged -= EmployeeRow_PropertyChanged;
                 row.PropertyChanged += EmployeeRow_PropertyChanged;
+            }
+
+            GridWeeklyScores.ItemsSource = null;
+            if (HasActiveEmployeeSearch)
+            {
+                var filtered = GetFilteredSheetRows(_activeSheet);
+                GridWeeklyScores.ItemsSource = new System.Collections.ObjectModel.ObservableCollection<WeeklyScoreRowViewModel>(filtered);
+            }
+            else
+            {
+                GridWeeklyScores.ItemsSource = _activeSheet.EmployeeRows;
             }
         }
 
@@ -721,9 +803,17 @@ namespace SchoolEvaluationERP.Views
             }
         }
 
+        private void GridWeeklyScores_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.IsRepeat && ScoreGridNavigationHelper.IsDigitKey(e.Key))
+            {
+                e.Handled = true;
+            }
+        }
+
         private void GridWeeklyScores_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
         {
-            if (_isReadOnlyMode)
+            if (_isReadOnlyMode || _currentWorkspace == null || _currentWorkspace.IsMonthLocked || !_currentWorkspace.CanBeModified)
             {
                 e.Cancel = true;
             }
@@ -731,7 +821,7 @@ namespace SchoolEvaluationERP.Views
 
         private void GridWeeklyScores_PreparingCellForEdit(object sender, DataGridPreparingCellForEditEventArgs e)
         {
-            if (_activeSheet == null || _isReadOnlyMode) return;
+            if (_activeSheet == null || _isReadOnlyMode || _currentWorkspace == null || _currentWorkspace.IsMonthLocked) return;
 
             ScoreGridNavigationHelper.AttachEditorHandlers(
                 GridWeeklyScores,
@@ -768,6 +858,20 @@ namespace SchoolEvaluationERP.Views
             {
                 if (BtnMissingScoresAlert != null)
                     BtnMissingScoresAlert.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_currentWorkspace.IsMonthLocked)
+            {
+                BtnMissingScoresAlert.Visibility = Visibility.Collapsed;
+                foreach (var child in StackSheetTabs.Children)
+                {
+                    if (child is Button btn && btn.Tag is WeeklyEntrySheetModel sheet)
+                    {
+                        btn.Content = $"📄  {sheet.SheetName} ({sheet.TargetCategoryName}) [{sheet.EmployeeRows.Count} موظف]";
+                    }
+                }
+                RefreshSearchUiAndSheetTabBadges();
                 return;
             }
 
@@ -814,11 +918,13 @@ namespace SchoolEvaluationERP.Views
                         : $"📄  {sheet.SheetName} ({sheet.TargetCategoryName}) [{sheet.EmployeeRows.Count} موظف ✔]";
                 }
             }
+
+            RefreshSearchUiAndSheetTabBadges();
         }
 
         private void BtnMissingScoresAlert_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentWorkspace == null) return;
+            if (_currentWorkspace == null || _currentWorkspace.IsMonthLocked) return;
 
             int totalMissing = _currentWorkspace.Sheets.Sum(s => s.EmployeeRows.Count(r => r.HasAnyEmptyCriteria));
             bool canOneClickResume = _isReadOnlyMode
@@ -914,6 +1020,11 @@ namespace SchoolEvaluationERP.Views
                 return;
             }
 
+            if (HasActiveEmployeeSearch && !RowMatchesSearchTokens(targetEmp, GetNormalizedSearchTokens()))
+            {
+                ClearEmployeeSearch(suppressRefresh: false);
+            }
+
             if (!ReferenceEquals(targetSheet, _activeSheet))
             {
                 ActivateSheet(targetSheet);
@@ -961,11 +1072,24 @@ namespace SchoolEvaluationERP.Views
                 BtnImportBulkMultiMonthExcel.IsEnabled = false;
                 string originalText = BtnImportBulkMultiMonthExcel.Content?.ToString() ?? "📦 سحب التقييمات المجمعة";
                 BtnImportBulkMultiMonthExcel.Content = "⏳ جاري سحب وحفظ تقييمات جميع الأشهر والمقيمين...";
+                SetImportLoadingOverlay(
+                    true,
+                    "جاري سحب وحفظ التقييمات المجمعة من Excel...",
+                    "يتم قراءة ومطابقة وحفظ درجات جميع الأشهر والمقيمين في قاعدة البيانات...");
 
-                var (isSuccess, summaryMessage) = await _service.ImportBulkMultiMonthEvaluationsFromExcelAsync(ofd.FileName, targetYear);
+                (bool isSuccess, string summaryMessage) result;
+                try
+                {
+                    result = await _service.ImportBulkMultiMonthEvaluationsFromExcelAsync(ofd.FileName, targetYear);
+                }
+                finally
+                {
+                    SetImportLoadingOverlay(false);
+                    BtnImportBulkMultiMonthExcel.Content = originalText;
+                    BtnImportBulkMultiMonthExcel.IsEnabled = true;
+                }
 
-                BtnImportBulkMultiMonthExcel.Content = originalText;
-                BtnImportBulkMultiMonthExcel.IsEnabled = true;
+                var (isSuccess, summaryMessage) = result;
 
                 MessageBox.Show(
                     summaryMessage,
@@ -1103,6 +1227,22 @@ namespace SchoolEvaluationERP.Views
         {
             if (_activeSheet == null || _isReadOnlyMode) return;
 
+            if (HasActiveEmployeeSearch)
+            {
+                var confirmAll = MessageBox.Show(
+                    $"تنبيه: البحث عن موظف مفعل حالياً.\n\n" +
+                    $"• هذا الزر يمنح الدرجة الكاملة لجميع موظفي الورقة بالكامل ({_activeSheet.EmployeeRows.Count} موظف).\n" +
+                    "• لمنح الموظف المحدد فقط استخدم زر (✔ الدرجة الكاملة للمحددين).\n\n" +
+                    "هل تريد المتابعة ومنح الدرجة الكاملة لجميع موظفي الورقة؟",
+                    "تأكيد تعبئة الورقة كاملة",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question,
+                    MessageBoxResult.No);
+
+                if (confirmAll != MessageBoxResult.Yes)
+                    return;
+            }
+
             foreach (var emp in _activeSheet.EmployeeRows)
             {
                 emp.FillFullMarks();
@@ -1197,15 +1337,19 @@ namespace SchoolEvaluationERP.Views
             }
         }
 
-        private async void BtnSaveMonthlyEvaluation_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> SaveMonthlyEvaluationCoreAsync(
+            bool promptForPartialIfIncomplete,
+            bool reloadAfterSave,
+            bool showSuccessDialog)
         {
-            if (_currentWorkspace == null || _isReadOnlyMode) return;
+            if (_currentWorkspace == null || _isReadOnlyMode)
+                return false;
 
             GridWeeklyScores.CommitEdit(DataGridEditingUnit.Cell, true);
             GridWeeklyScores.CommitEdit(DataGridEditingUnit.Row, true);
 
             int missingCount = _currentWorkspace.Sheets.Sum(s => s.EmployeeRows.Count(r => r.HasAnyEmptyCriteria));
-            if (missingCount > 0)
+            if (promptForPartialIfIncomplete && missingCount > 0)
             {
                 var choice = MessageBox.Show(
                     $"⚠ تنبيه: يوجد ({missingCount}) موظف لم يكتمل إدخال تقييمهم بعد (لديهم خلايا فارغة).\n\n" +
@@ -1219,11 +1363,11 @@ namespace SchoolEvaluationERP.Views
                 if (choice == MessageBoxResult.No)
                 {
                     NavigateToNextMissingEmployee(startFromFirst: true);
-                    return;
+                    return false;
                 }
                 if (choice != MessageBoxResult.Yes)
                 {
-                    return;
+                    return false;
                 }
             }
 
@@ -1240,15 +1384,434 @@ namespace SchoolEvaluationERP.Views
                 BtnSaveMonthlyEvaluation.IsEnabled = !_isReadOnlyMode;
             }
 
-            MessageBox.Show(
-                message,
-                isSuccess ? "تم حفظ التقييم الشهري" : "تنبيه التحقق من التقييم",
-                MessageBoxButton.OK,
-                isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
-
             if (isSuccess && savedRecordId > 0)
             {
-                await LoadSelectedMonthWorkspaceAsync();
+                _hasUnsavedChanges = false;
+                UpdateSaveButtonDirtyLabel();
+                if (showSuccessDialog)
+                {
+                    MessageBox.Show(message, "تم حفظ التقييم الشهري", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                if (reloadAfterSave)
+                {
+                    await LoadSelectedMonthWorkspaceAsync();
+                }
+                return true;
+            }
+
+            MessageBox.Show(message, "تنبيه التحقق من التقييم", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        private async void BtnSaveMonthlyEvaluation_Click(object sender, RoutedEventArgs e)
+        {
+            await SaveMonthlyEvaluationCoreAsync(
+                promptForPartialIfIncomplete: true,
+                reloadAfterSave: true,
+                showSuccessDialog: true);
+        }
+
+        // =====================================================================
+        // البحث السريع عن الموظفين عبر جميع أوراق القالب
+        // =====================================================================
+        private bool HasActiveEmployeeSearch =>
+            TxtSearchEmployee != null && !string.IsNullOrWhiteSpace(TxtSearchEmployee.Text);
+
+        private static string NormalizeArabicSearchText(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+
+            var sb = new System.Text.StringBuilder(text.Length);
+            foreach (char ch in text.Trim())
+            {
+                // تجاهل التشكيل والتطويل لمرونة البحث بالأسماء العربية
+                if (ch == 'ـ' || (ch >= '\u064B' && ch <= '\u065F') || ch == '\u0670')
+                    continue;
+
+                char mapped = ch switch
+                {
+                    'أ' or 'إ' or 'آ' or 'ٱ' => 'ا',
+                    'ة' => 'ه',
+                    'ى' => 'ي',
+                    'ؤ' => 'و',
+                    'ئ' => 'ي',
+                    _ => char.ToLowerInvariant(ch)
+                };
+                sb.Append(mapped);
+            }
+            return sb.ToString();
+        }
+
+        private string[] GetNormalizedSearchTokens()
+        {
+            if (TxtSearchEmployee == null || string.IsNullOrWhiteSpace(TxtSearchEmployee.Text))
+                return Array.Empty<string>();
+
+            return NormalizeArabicSearchText(TxtSearchEmployee.Text)
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+
+        private static bool RowMatchesSearchTokens(WeeklyScoreRowViewModel row, string[] tokens)
+        {
+            if (tokens.Length == 0) return true;
+
+            string haystack = NormalizeArabicSearchText(
+                $"{row.EvaluationName} {row.SystemName} {row.BranchName} {row.FullJobDisplay}");
+
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                if (!haystack.Contains(tokens[i], StringComparison.Ordinal))
+                    return false;
+            }
+            return true;
+        }
+
+        private List<WeeklyScoreRowViewModel> GetFilteredSheetRows(WeeklyEntrySheetModel sheet)
+        {
+            var tokens = GetNormalizedSearchTokens();
+            if (tokens.Length == 0)
+                return sheet.EmployeeRows.ToList();
+
+            return sheet.EmployeeRows.Where(r => RowMatchesSearchTokens(r, tokens)).ToList();
+        }
+
+        private string BuildBaseSheetTabTitle(WeeklyEntrySheetModel sheet)
+        {
+            if (_currentWorkspace != null && _currentWorkspace.IsMonthLocked)
+            {
+                return $"📄  {sheet.SheetName} ({sheet.TargetCategoryName}) [{sheet.EmployeeRows.Count} موظف]";
+            }
+
+            int sheetMissing = sheet.EmployeeRows.Count(r => r.HasAnyEmptyCriteria);
+            return sheetMissing > 0
+                ? $"📄  {sheet.SheetName} ({sheet.TargetCategoryName}) [{sheet.EmployeeRows.Count} موظف | ⚠ {sheetMissing} فارغ]"
+                : $"📄  {sheet.SheetName} ({sheet.TargetCategoryName}) [{sheet.EmployeeRows.Count} موظف ✔]";
+        }
+
+        private void RefreshSearchUiAndSheetTabBadges()
+        {
+            if (TxtSearchEmployee == null) return;
+
+            bool hasQuery = !string.IsNullOrWhiteSpace(TxtSearchEmployee.Text);
+            if (TxtSearchEmployeePlaceholder != null)
+                TxtSearchEmployeePlaceholder.Visibility = string.IsNullOrEmpty(TxtSearchEmployee.Text) ? Visibility.Visible : Visibility.Collapsed;
+            if (BtnClearEmployeeSearch != null)
+                BtnClearEmployeeSearch.Visibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+
+            if (!hasQuery || _currentWorkspace == null)
+            {
+                if (BadgeSearchMatches != null) BadgeSearchMatches.Visibility = Visibility.Collapsed;
+                if (BtnNextSearchMatch != null) BtnNextSearchMatch.Visibility = Visibility.Collapsed;
+
+                foreach (var child in StackSheetTabs.Children)
+                {
+                    if (child is Button btn && btn.Tag is WeeklyEntrySheetModel sheet)
+                    {
+                        bool isCurrent = ReferenceEquals(sheet, _activeSheet);
+                        btn.Content = BuildBaseSheetTabTitle(sheet);
+                        btn.Background = isCurrent
+                            ? new SolidColorBrush(Color.FromRgb(37, 99, 235))
+                            : new SolidColorBrush(Color.FromRgb(255, 255, 255));
+                        btn.Foreground = isCurrent
+                            ? Brushes.White
+                            : new SolidColorBrush(Color.FromRgb(30, 41, 59));
+                        btn.BorderBrush = isCurrent
+                            ? new SolidColorBrush(Color.FromRgb(29, 78, 216))
+                            : new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                    }
+                }
+                return;
+            }
+
+            var tokens = GetNormalizedSearchTokens();
+            int totalMatches = 0;
+            int matchingSheetsCount = 0;
+            int activeSheetMatches = 0;
+
+            foreach (var sh in _currentWorkspace.Sheets)
+            {
+                int cnt = sh.EmployeeRows.Count(r => RowMatchesSearchTokens(r, tokens));
+                totalMatches += cnt;
+                if (cnt > 0) matchingSheetsCount++;
+                if (ReferenceEquals(sh, _activeSheet)) activeSheetMatches = cnt;
+            }
+
+            foreach (var child in StackSheetTabs.Children)
+            {
+                if (child is Button btn && btn.Tag is WeeklyEntrySheetModel sheet)
+                {
+                    bool isCurrent = ReferenceEquals(sheet, _activeSheet);
+                    int cnt = sheet.EmployeeRows.Count(r => RowMatchesSearchTokens(r, tokens));
+                    btn.Content = $"{BuildBaseSheetTabTitle(sheet)}  —  🔍 {cnt} مطابق";
+
+                    if (isCurrent)
+                    {
+                        btn.Background = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+                        btn.Foreground = Brushes.White;
+                        btn.BorderBrush = new SolidColorBrush(Color.FromRgb(29, 78, 216));
+                    }
+                    else if (cnt > 0)
+                    {
+                        btn.Background = new SolidColorBrush(Color.FromRgb(238, 242, 255));
+                        btn.Foreground = new SolidColorBrush(Color.FromRgb(49, 46, 129));
+                        btn.BorderBrush = new SolidColorBrush(Color.FromRgb(99, 102, 241));
+                    }
+                    else
+                    {
+                        btn.Background = new SolidColorBrush(Color.FromRgb(248, 250, 252));
+                        btn.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                        btn.BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225));
+                    }
+                }
+            }
+
+            if (BadgeSearchMatches != null && TxtSearchMatchesInfo != null)
+            {
+                BadgeSearchMatches.Visibility = Visibility.Visible;
+                if (totalMatches == 0)
+                {
+                    BadgeSearchMatches.Background = new SolidColorBrush(Color.FromRgb(254, 242, 242));
+                    BadgeSearchMatches.BorderBrush = new SolidColorBrush(Color.FromRgb(252, 165, 165));
+                    TxtSearchMatchesInfo.Foreground = new SolidColorBrush(Color.FromRgb(185, 28, 28));
+                    TxtSearchMatchesInfo.Text = "⚠ لا يوجد موظف مطابق في أي ورقة";
+                }
+                else
+                {
+                    BadgeSearchMatches.Background = new SolidColorBrush(Color.FromRgb(236, 253, 245));
+                    BadgeSearchMatches.BorderBrush = new SolidColorBrush(Color.FromRgb(16, 185, 129));
+                    TxtSearchMatchesInfo.Foreground = new SolidColorBrush(Color.FromRgb(4, 120, 87));
+                    TxtSearchMatchesInfo.Text = _currentWorkspace.Sheets.Count > 1
+                        ? $"✔ النتائج: {totalMatches} في ({matchingSheetsCount}) أوراق  |  بهذه الورقة: {activeSheetMatches}"
+                        : $"✔ النتائج المطابقة: {totalMatches} موظف";
+                }
+            }
+
+            if (BtnNextSearchMatch != null)
+            {
+                BtnNextSearchMatch.Visibility = totalMatches > 1 ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private void ClearEmployeeSearch(bool suppressRefresh)
+        {
+            if (TxtSearchEmployee == null) return;
+
+            var selectedRow = GridWeeklyScores?.SelectedItem as WeeklyScoreRowViewModel;
+
+            _isSuppressingSearchEvents = true;
+            TxtSearchEmployee.Text = string.Empty;
+            _isSuppressingSearchEvents = false;
+
+            if (TxtSearchEmployeePlaceholder != null)
+                TxtSearchEmployeePlaceholder.Visibility = Visibility.Visible;
+            if (BtnClearEmployeeSearch != null)
+                BtnClearEmployeeSearch.Visibility = Visibility.Collapsed;
+            if (BtnNextSearchMatch != null)
+                BtnNextSearchMatch.Visibility = Visibility.Collapsed;
+            if (BadgeSearchMatches != null)
+                BadgeSearchMatches.Visibility = Visibility.Collapsed;
+
+            if (!suppressRefresh && _activeSheet != null && GridWeeklyScores != null)
+            {
+                try
+                {
+                    GridWeeklyScores.CommitEdit(DataGridEditingUnit.Cell, true);
+                    GridWeeklyScores.CommitEdit(DataGridEditingUnit.Row, true);
+                }
+                catch { }
+
+                GridWeeklyScores.ItemsSource = null;
+                GridWeeklyScores.ItemsSource = _activeSheet.EmployeeRows;
+                UpdateMissingScoresNotification();
+
+                if (selectedRow != null && _activeSheet.EmployeeRows.Contains(selectedRow))
+                {
+                    GridWeeklyScores.SelectedItem = selectedRow;
+                    GridWeeklyScores.ScrollIntoView(selectedRow);
+                }
+            }
+        }
+
+        private void TxtSearchEmployee_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (TxtSearchEmployeePlaceholder != null)
+                TxtSearchEmployeePlaceholder.Visibility = string.IsNullOrEmpty(TxtSearchEmployee.Text) ? Visibility.Visible : Visibility.Collapsed;
+            if (BtnClearEmployeeSearch != null)
+                BtnClearEmployeeSearch.Visibility = string.IsNullOrWhiteSpace(TxtSearchEmployee.Text) ? Visibility.Collapsed : Visibility.Visible;
+
+            if (_isSuppressingSearchEvents) return;
+
+            try
+            {
+                GridWeeklyScores.CommitEdit(DataGridEditingUnit.Cell, true);
+                GridWeeklyScores.CommitEdit(DataGridEditingUnit.Row, true);
+            }
+            catch { }
+
+            if (_currentWorkspace == null || _activeSheet == null)
+            {
+                RefreshSearchUiAndSheetTabBadges();
+                return;
+            }
+
+            if (!HasActiveEmployeeSearch)
+            {
+                var prevSelected = GridWeeklyScores.SelectedItem as WeeklyScoreRowViewModel;
+                GridWeeklyScores.ItemsSource = null;
+                GridWeeklyScores.ItemsSource = _activeSheet.EmployeeRows;
+                UpdateMissingScoresNotification();
+
+                if (prevSelected != null && _activeSheet.EmployeeRows.Contains(prevSelected))
+                {
+                    GridWeeklyScores.SelectedItem = prevSelected;
+                    GridWeeklyScores.ScrollIntoView(prevSelected);
+                }
+                return;
+            }
+
+            var tokens = GetNormalizedSearchTokens();
+            var activeMatches = _activeSheet.EmployeeRows.Where(r => RowMatchesSearchTokens(r, tokens)).ToList();
+
+            if (activeMatches.Count == 0)
+            {
+                var firstMatchingSheet = _currentWorkspace.Sheets
+                    .FirstOrDefault(s => s.EmployeeRows.Any(r => RowMatchesSearchTokens(r, tokens)));
+
+                if (firstMatchingSheet != null && !ReferenceEquals(firstMatchingSheet, _activeSheet))
+                {
+                    int caretPos = TxtSearchEmployee.CaretIndex;
+                    ActivateSheet(firstMatchingSheet);
+                    TxtSearchEmployee.Focus();
+                    TxtSearchEmployee.CaretIndex = Math.Min(caretPos, TxtSearchEmployee.Text.Length);
+                }
+                else
+                {
+                    GridWeeklyScores.ItemsSource = new System.Collections.ObjectModel.ObservableCollection<WeeklyScoreRowViewModel>(activeMatches);
+                    RefreshSearchUiAndSheetTabBadges();
+                }
+            }
+            else
+            {
+                GridWeeklyScores.ItemsSource = new System.Collections.ObjectModel.ObservableCollection<WeeklyScoreRowViewModel>(activeMatches);
+                RefreshSearchUiAndSheetTabBadges();
+            }
+
+            if (GridWeeklyScores.Items.Count > 0)
+            {
+                GridWeeklyScores.SelectedItem = GridWeeklyScores.Items[0];
+                GridWeeklyScores.ScrollIntoView(GridWeeklyScores.Items[0]);
+            }
+        }
+
+        private void NavigateToNextSearchMatch(bool enterEditIfSingleMatch)
+        {
+            if (_currentWorkspace == null || !HasActiveEmployeeSearch)
+                return;
+
+            try
+            {
+                GridWeeklyScores.CommitEdit(DataGridEditingUnit.Cell, true);
+                GridWeeklyScores.CommitEdit(DataGridEditingUnit.Row, true);
+            }
+            catch { }
+
+            var tokens = GetNormalizedSearchTokens();
+            var allMatches = new List<(WeeklyEntrySheetModel Sheet, WeeklyScoreRowViewModel Row)>();
+            foreach (var sh in _currentWorkspace.Sheets)
+            {
+                foreach (var row in sh.EmployeeRows)
+                {
+                    if (RowMatchesSearchTokens(row, tokens))
+                    {
+                        allMatches.Add((sh, row));
+                    }
+                }
+            }
+
+            if (allMatches.Count == 0)
+                return;
+
+            if (allMatches.Count == 1 && enterEditIfSingleMatch)
+            {
+                var single = allMatches[0];
+                if (!ReferenceEquals(single.Sheet, _activeSheet))
+                {
+                    ActivateSheet(single.Sheet);
+                }
+
+                bool canEditNow = !_isReadOnlyMode
+                    && !_currentWorkspace.IsMonthLocked
+                    && _currentWorkspace.CanBeModified
+                    && (_currentWorkspace.RecordID > 0 ? CanUpdate : CanInsert);
+
+                int critIdx = single.Row.FirstEmptyCriteriaIndex >= 0 ? single.Row.FirstEmptyCriteriaIndex : 0;
+                int targetColIdx = FirstCriteriaColIndex + critIdx;
+
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    ScoreGridNavigationHelper.FocusAndEditCell(GridWeeklyScores, single.Row, targetColIdx, beginEdit: canEditNow);
+                }), System.Windows.Threading.DispatcherPriority.Loaded);
+                return;
+            }
+
+            var currentSelected = GridWeeklyScores.SelectedItem as WeeklyScoreRowViewModel;
+            int currentIdx = allMatches.FindIndex(m => ReferenceEquals(m.Sheet, _activeSheet) && ReferenceEquals(m.Row, currentSelected));
+            int nextIdx = (currentIdx + 1) % allMatches.Count;
+            var nextMatch = allMatches[nextIdx];
+
+            bool keepSearchBoxFocus = TxtSearchEmployee.IsKeyboardFocusWithin;
+            int caretPos = TxtSearchEmployee.CaretIndex;
+
+            if (!ReferenceEquals(nextMatch.Sheet, _activeSheet))
+            {
+                ActivateSheet(nextMatch.Sheet);
+                if (keepSearchBoxFocus)
+                {
+                    TxtSearchEmployee.Focus();
+                    TxtSearchEmployee.CaretIndex = Math.Min(caretPos, TxtSearchEmployee.Text.Length);
+                }
+            }
+
+            GridWeeklyScores.SelectedItems.Clear();
+            GridWeeklyScores.SelectedItem = nextMatch.Row;
+            GridWeeklyScores.ScrollIntoView(nextMatch.Row);
+        }
+
+        private void BtnClearEmployeeSearch_Click(object sender, RoutedEventArgs e)
+        {
+            ClearEmployeeSearch(suppressRefresh: false);
+        }
+
+        private void BtnNextSearchMatch_Click(object sender, RoutedEventArgs e)
+        {
+            NavigateToNextSearchMatch(enterEditIfSingleMatch: false);
+        }
+
+        private void TxtSearchEmployee_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Escape)
+            {
+                e.Handled = true;
+                ClearEmployeeSearch(suppressRefresh: false);
+            }
+            else if (e.Key == System.Windows.Input.Key.Enter)
+            {
+                e.Handled = true;
+                NavigateToNextSearchMatch(enterEditIfSingleMatch: true);
+            }
+        }
+
+        private void UserControl_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.F &&
+                (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == System.Windows.Input.ModifierKeys.Control)
+            {
+                if (TxtSearchEmployee != null)
+                {
+                    e.Handled = true;
+                    TxtSearchEmployee.Focus();
+                    TxtSearchEmployee.SelectAll();
+                }
             }
         }
     }

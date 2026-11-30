@@ -98,6 +98,9 @@ namespace SchoolEvaluationERP.Views
                     }
                 }
 
+                // إطلاق النسخ الاحتياطي التلقائي اليومي بصمت في الخلفية عند أول دخول يومي على السيرفر دون أي تأخير للمستخدم
+                _ = Task.Run(() => DatabaseBackupService.TriggerDailyServerBackupOnFirstLoginAsync());
+
                 var mainWin = new MainWindow();
                 Application.Current.MainWindow = mainWin;
                 mainWin.Show();

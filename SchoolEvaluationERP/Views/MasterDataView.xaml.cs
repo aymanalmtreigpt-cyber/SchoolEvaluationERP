@@ -38,8 +38,11 @@ namespace SchoolEvaluationERP.Views
         private bool CanUpdate => AuthService.CurrentSession?.HasPermission("MasterData", "update") == true;
         private bool CanDelete => AuthService.CurrentSession?.HasPermission("MasterData", "delete") == true;
 
-        public MasterDataView()
+        private DashboardNavigationRequest? _pendingNavRequest;
+
+        public MasterDataView(DashboardNavigationRequest? navRequest = null)
         {
+            _pendingNavRequest = navRequest;
             _isRefreshingData = true;
             InitializeComponent();
             _isRefreshingData = false;
@@ -48,6 +51,12 @@ namespace SchoolEvaluationERP.Views
             {
                 ApplyPermissionsToControls();
                 await InitializeMasterPeriodSelectorsAsync();
+                if (_pendingNavRequest?.MasterDataTabIndex is int tabIdx &&
+                    tabIdx >= 0 && tabIdx < MainMasterTabControl.Items.Count)
+                {
+                    MainMasterTabControl.SelectedIndex = tabIdx;
+                }
+                _pendingNavRequest = null;
                 await RefreshAllMasterDataAsync();
             };
         }
@@ -239,14 +248,21 @@ namespace SchoolEvaluationERP.Views
             _isInitializingPeriod = true;
 
             int currentYear = DateTime.Now.Year;
-            int currentMonth = DateTime.Now.Month;
+            int targetYear = _pendingNavRequest?.Year > 0 ? _pendingNavRequest.Year : currentYear;
+            int targetMonth = _pendingNavRequest?.Month is >= 1 and <= 12 ? _pendingNavRequest.Month : DateTime.Now.Month;
+
             var years = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
+            if (!years.Contains(targetYear))
+            {
+                years.Add(targetYear);
+                years.Sort();
+            }
 
             CmbMasterYear.ItemsSource = years;
-            CmbMasterYear.SelectedItem = currentYear;
+            CmbMasterYear.SelectedItem = targetYear;
 
             CmbMasterMonth.ItemsSource = MonthOptionItem.GetAllMonths();
-            CmbMasterMonth.SelectedValue = currentMonth;
+            CmbMasterMonth.SelectedValue = targetMonth;
 
             _isInitializingPeriod = false;
             return Task.CompletedTask;
@@ -864,10 +880,17 @@ namespace SchoolEvaluationERP.Views
 
             if (sfd.ShowDialog() == true)
             {
+                int year = SelectedMasterYear;
+                int month = SelectedMasterMonth;
+                string outPath = sfd.FileName;
                 try
                 {
                     BtnDownloadEvaluatorsTemplate.IsEnabled = false;
-                    await _service.GenerateEvaluatorsExcelTemplateAsync(sfd.FileName, SelectedMasterYear, SelectedMasterMonth);
+                    await MainWindow.ShowGlobalBusyAsync(
+                        "جاري تصدير قالب المقيمين وأوزان الفئات (Excel)...",
+                        "يتم تجهيز مصفوفة الفئات ومجموعات التقييم وأسماء المقيمين...");
+                    await Task.Run(() => _service.GenerateEvaluatorsExcelTemplateAsync(outPath, year, month));
+                    MainWindow.HideGlobalBusy();
                     BtnDownloadEvaluatorsTemplate.IsEnabled = true;
 
                     MessageBox.Show(
@@ -879,6 +902,7 @@ namespace SchoolEvaluationERP.Views
                 }
                 catch (Exception ex)
                 {
+                    MainWindow.HideGlobalBusy();
                     BtnDownloadEvaluatorsTemplate.IsEnabled = true;
                     MessageBox.Show($"تعذر حفظ الملف: {ex.Message}", "خطأ", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
@@ -895,20 +919,36 @@ namespace SchoolEvaluationERP.Views
 
             if (ofd.ShowDialog() == true)
             {
+                int year = SelectedMasterYear;
+                int month = SelectedMasterMonth;
+                string filePath = ofd.FileName;
+
                 BtnImportEvaluatorsExcel.IsEnabled = false;
-                var (isSuccess, summary) = await _service.ImportEvaluatorsAndWeightsFromExcelAsync(ofd.FileName, SelectedMasterYear, SelectedMasterMonth);
-                BtnImportEvaluatorsExcel.IsEnabled = true;
+                await MainWindow.ShowGlobalBusyAsync(
+                    "جاري استيراد بيانات المقيمين وأوزان الفئات من Excel...",
+                    "يتم قراءة المجموعات والمقيمين وحفظ توزيع الـ 100 درجة لكل فئة...");
+
+                (bool isSuccess, string summary) res;
+                try
+                {
+                    res = await Task.Run(() => _service.ImportEvaluatorsAndWeightsFromExcelAsync(filePath, year, month));
+                    if (res.isSuccess)
+                    {
+                        MainWindow.UpdateGlobalBusyText("جاري تحديث جداول الأساسيات...");
+                        await RefreshAllMasterDataAsync();
+                    }
+                }
+                finally
+                {
+                    MainWindow.HideGlobalBusy();
+                    BtnImportEvaluatorsExcel.IsEnabled = true;
+                }
 
                 MessageBox.Show(
-                    summary,
-                    isSuccess ? "تقرير استيراد بيانات المقيمين وأوزان الفئات" : "تنبيه الاستيراد",
+                    res.summary,
+                    res.isSuccess ? "تقرير استيراد بيانات المقيمين وأوزان الفئات" : "تنبيه الاستيراد",
                     MessageBoxButton.OK,
-                    isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
-
-                if (isSuccess)
-                {
-                    await RefreshAllMasterDataAsync();
-                }
+                    res.isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
         }
 
@@ -1060,10 +1100,17 @@ namespace SchoolEvaluationERP.Views
 
             if (sfd.ShowDialog() == true)
             {
+                int year = SelectedMasterYear;
+                int month = SelectedMasterMonth;
+                string outPath = sfd.FileName;
                 try
                 {
                     BtnDownloadExcelTemplate.IsEnabled = false;
-                    await _service.GenerateEmployeesExcelTemplateAsync(sfd.FileName, SelectedMasterYear, SelectedMasterMonth);
+                    await MainWindow.ShowGlobalBusyAsync(
+                        "جاري تصدير قالب الموظفين الشامل بصيغة Excel...",
+                        "يتم تجهيز بيانات الموظفين ومصفوفة المقيمين (1 / 0)...");
+                    await Task.Run(() => _service.GenerateEmployeesExcelTemplateAsync(outPath, year, month));
+                    MainWindow.HideGlobalBusy();
                     BtnDownloadExcelTemplate.IsEnabled = true;
 
                     MessageBox.Show(
@@ -1077,6 +1124,7 @@ namespace SchoolEvaluationERP.Views
                 }
                 catch (Exception ex)
                 {
+                    MainWindow.HideGlobalBusy();
                     BtnDownloadExcelTemplate.IsEnabled = true;
                     MessageBox.Show($"تعذر حفظ الملف: {ex.Message}", "خطأ", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
@@ -1093,16 +1141,32 @@ namespace SchoolEvaluationERP.Views
 
             if (ofd.ShowDialog() == true)
             {
+                int year = SelectedMasterYear;
+                int month = SelectedMasterMonth;
+                string filePath = ofd.FileName;
+
                 BtnImportExcel.IsEnabled = false;
-                var (isSuccess, summary) = await _service.ImportEmployeesFromExcelAsync(ofd.FileName, SelectedMasterYear, SelectedMasterMonth);
-                BtnImportExcel.IsEnabled = true;
+                await MainWindow.ShowGlobalBusyAsync(
+                    "جاري استيراد ومطابقة بيانات الموظفين من Excel...",
+                    "يتم قراءة السجلات وربط الموظفين بالفروع والفئات والمقيمين...");
 
-                MessageBox.Show(summary, isSuccess ? "تقرير استيراد الموظفين" : "تنبيه الاستيراد", MessageBoxButton.OK, isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
-
-                if (isSuccess)
+                (bool isSuccess, string summary) res;
+                try
                 {
-                    await RefreshAllMasterDataAsync();
+                    res = await Task.Run(() => _service.ImportEmployeesFromExcelAsync(filePath, year, month));
+                    if (res.isSuccess)
+                    {
+                        MainWindow.UpdateGlobalBusyText("جاري تحديث جداول الموظفين والقوالب...");
+                        await RefreshAllMasterDataAsync();
+                    }
                 }
+                finally
+                {
+                    MainWindow.HideGlobalBusy();
+                    BtnImportExcel.IsEnabled = true;
+                }
+
+                MessageBox.Show(res.summary, res.isSuccess ? "تقرير استيراد الموظفين" : "تنبيه الاستيراد", MessageBoxButton.OK, res.isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
         }
     }

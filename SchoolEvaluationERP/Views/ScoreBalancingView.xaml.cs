@@ -13,21 +13,86 @@ using SchoolEvaluationERP.Services;
 
 namespace SchoolEvaluationERP.Views
 {
-    public partial class ScoreBalancingView : UserControl
+    public partial class ScoreBalancingView : UserControl, IUnsavedChangesGuard
     {
         private readonly IncentiveAndBalancingService _service = new();
         private readonly WeeklyEvaluationService _evalService = new();
         private WeeklyEvaluationWorkspaceModel? _currentWorkspace;
         private WeeklyEntrySheetModel? _activeSheet;
         private bool _isInitializing;
+        private bool _isLoadingWorkspace;
+        private bool _hasUnsavedChanges;
+        private int? _lastLoadedYear;
+        private int? _lastLoadedMonth;
+        private EvaluationRecordSummaryDto? _lastLoadedRecord;
+        private DashboardNavigationRequest? _pendingNavRequest;
+
+        private bool CanEditCurrentWorkspace =>
+            CanEditBalancing &&
+            _currentWorkspace != null &&
+            _currentWorkspace.CanBeModified &&
+            !_currentWorkspace.IsMonthLocked;
+
+        public bool HasUnsavedChanges => _hasUnsavedChanges && CanEditCurrentWorkspace;
+
+        private void MarkBalancingDirty()
+        {
+            if (_isInitializing || _isLoadingWorkspace || !CanEditCurrentWorkspace) return;
+            if (!_hasUnsavedChanges)
+            {
+                _hasUnsavedChanges = true;
+                UpdateSaveBalancingDirtyLabel();
+            }
+        }
+
+        private void UpdateSaveBalancingDirtyLabel()
+        {
+            if (BtnSaveBalancing == null) return;
+            BtnSaveBalancing.Content = HasUnsavedChanges
+                ? "💾 حفظ واعتماد نسب الموازنة *"
+                : "💾 حفظ واعتماد نسب الموازنة";
+        }
+
+        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
+        {
+            try
+            {
+                GridBalancingScores.CommitEdit(DataGridEditingUnit.Cell, true);
+                GridBalancingScores.CommitEdit(DataGridEditingUnit.Row, true);
+            }
+            catch { }
+
+            if (!HasUnsavedChanges)
+                return true;
+
+            var choice = UnsavedChangesPromptHelper.ShowSaveDiscardCancelPrompt(
+                "تعديلات غير محفوظة — نسب الموازنة",
+                "توجد تعديلات على نسب الموازنة لهذا المقيم لم يتم حفظها بعد.",
+                actionLabel);
+
+            if (choice == MessageBoxResult.Yes)
+            {
+                return await SaveBalancingCoreAsync(showSuccessMessage: false, reloadAfterSave: false);
+            }
+
+            if (choice == MessageBoxResult.No)
+            {
+                _hasUnsavedChanges = false;
+                UpdateSaveBalancingDirtyLabel();
+                return true;
+            }
+
+            return false;
+        }
 
         private bool CanEditBalancing =>
             AuthService.CurrentSession?.HasPermission("ScoreBalancing", "update") == true ||
             AuthService.CurrentSession?.HasPermission("ScoreBalancing", "insert") == true ||
             AuthService.CurrentSession?.HasPermission("HistoryLog", "update") == true;
 
-        public ScoreBalancingView()
+        public ScoreBalancingView(DashboardNavigationRequest? navRequest = null)
         {
+            _pendingNavRequest = navRequest;
             _isInitializing = true;
             InitializeComponent();
             _isInitializing = false;
@@ -44,20 +109,32 @@ namespace SchoolEvaluationERP.Views
             _isInitializing = true;
 
             int currentYear = DateTime.Now.Year;
-            CmbYear.ItemsSource = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
-            CmbYear.SelectedItem = currentYear;
+            int targetYear = _pendingNavRequest?.Year > 0 ? _pendingNavRequest.Year : currentYear;
+            int targetMonth = _pendingNavRequest?.Month is >= 1 and <= 12 ? _pendingNavRequest.Month : DateTime.Now.Month;
+
+            var years = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
+            if (!years.Contains(targetYear))
+            {
+                years.Add(targetYear);
+                years.Sort();
+            }
+
+            CmbYear.ItemsSource = years;
+            CmbYear.SelectedItem = targetYear;
 
             var months = MonthOptionItem.GetAllMonths();
             CmbMonth.ItemsSource = months;
-            CmbMonth.SelectedValue = DateTime.Now.Month;
+            CmbMonth.SelectedValue = targetMonth;
 
             _isInitializing = false;
         }
 
         private void SetEmptyWorkspaceState(string message)
         {
+            _hasUnsavedChanges = false;
             _currentWorkspace = null;
             _activeSheet = null;
+            UpdateSaveBalancingDirtyLabel();
             TxtOpenedRecordHeader.Text = message;
             BadgeRecordAverage.Visibility = Visibility.Collapsed;
 
@@ -88,7 +165,25 @@ namespace SchoolEvaluationERP.Views
             var records = await _service.GetEvaluatorRecordsForMonthAsync(year, month);
             CmbEvaluatorRecord.ItemsSource = records;
 
-            if (prevSelectedRecordId.HasValue && records.Any(r => r.RecordID == prevSelectedRecordId.Value))
+            EvaluationRecordSummaryDto? navMatched = null;
+            if (_pendingNavRequest != null)
+            {
+                if (_pendingNavRequest.RecordId.HasValue && _pendingNavRequest.RecordId.Value > 0)
+                {
+                    navMatched = records.FirstOrDefault(r => r.RecordID == _pendingNavRequest.RecordId.Value);
+                }
+                if (navMatched == null && _pendingNavRequest.EvaluatorId.HasValue && _pendingNavRequest.EvaluatorId.Value > 0)
+                {
+                    navMatched = records.FirstOrDefault(r => r.EvaluatorID == _pendingNavRequest.EvaluatorId.Value);
+                }
+                _pendingNavRequest = null;
+            }
+
+            if (navMatched != null)
+            {
+                CmbEvaluatorRecord.SelectedItem = navMatched;
+            }
+            else if (prevSelectedRecordId.HasValue && records.Any(r => r.RecordID == prevSelectedRecordId.Value))
             {
                 CmbEvaluatorRecord.SelectedValue = prevSelectedRecordId.Value;
             }
@@ -102,8 +197,12 @@ namespace SchoolEvaluationERP.Views
             }
             _isInitializing = false;
 
+            _lastLoadedYear = year;
+            _lastLoadedMonth = month;
+
             if (records.Count == 0)
             {
+                _lastLoadedRecord = null;
                 string mName = IncentiveCalculatorService.GetArabicMonthName(month);
                 SetEmptyWorkspaceState($"لا توجد سجلات تقييم مدخلة لشهر ({mName} {year} م) بعد. يرجى إدخال التقييم في شاشة الإدخال الشهري أولاً.");
                 return;
@@ -114,17 +213,61 @@ namespace SchoolEvaluationERP.Views
 
         private async void PeriodFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_isInitializing || !IsLoaded) return;
+
+            if (_lastLoadedYear.HasValue && _lastLoadedMonth.HasValue &&
+                CmbYear.SelectedItem is int newY && CmbMonth.SelectedValue is int newM &&
+                (newY != _lastLoadedYear.Value || newM != _lastLoadedMonth.Value) &&
+                HasUnsavedChanges)
+            {
+                int targetY = newY;
+                int targetM = newM;
+
+                _isInitializing = true;
+                CmbYear.SelectedItem = _lastLoadedYear.Value;
+                CmbMonth.SelectedValue = _lastLoadedMonth.Value;
+                _isInitializing = false;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تغيير السنة أو الشهر"))
+                    return;
+
+                _isInitializing = true;
+                CmbYear.SelectedItem = targetY;
+                CmbMonth.SelectedValue = targetM;
+                _isInitializing = false;
+            }
+
             await LoadEvaluatorRecordsForPeriodAsync();
         }
 
         private async void CmbEvaluatorRecord_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_isInitializing) return;
+
+            if (_lastLoadedRecord != null &&
+                CmbEvaluatorRecord.SelectedItem is EvaluationRecordSummaryDto nextRec &&
+                nextRec.RecordID != _lastLoadedRecord.RecordID &&
+                HasUnsavedChanges)
+            {
+                _isInitializing = true;
+                CmbEvaluatorRecord.SelectedItem = _lastLoadedRecord;
+                _isInitializing = false;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("الانتقال لسجل مقيم آخر"))
+                    return;
+
+                _isInitializing = true;
+                CmbEvaluatorRecord.SelectedItem = nextRec;
+                _isInitializing = false;
+            }
+
             await OpenSelectedEvaluatorRecordAsync();
         }
 
         private async void BtnReloadRecords_Click(object sender, RoutedEventArgs e)
         {
+            if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تحديث السجلات"))
+                return;
             await LoadEvaluatorRecordsForPeriodAsync();
         }
 
@@ -132,27 +275,58 @@ namespace SchoolEvaluationERP.Views
         {
             if (CmbEvaluatorRecord.SelectedItem is not EvaluationRecordSummaryDto selectedRec)
             {
+                _lastLoadedRecord = null;
                 SetEmptyWorkspaceState("يرجى اختيار سجل مقيم من القائمة العلوية لفتح تقييمه.");
                 return;
             }
 
-            _currentWorkspace = await _evalService.LoadSavedRecordWorkspaceAsync(selectedRec.RecordID);
-            if (_currentWorkspace == null || _currentWorkspace.Sheets.Count == 0)
+            _isLoadingWorkspace = true;
+            try
             {
-                SetEmptyWorkspaceState("تعذر فتح سجل التقييم المحدد.");
-                return;
+                _currentWorkspace = await _evalService.LoadSavedRecordWorkspaceAsync(selectedRec.RecordID);
+                if (_currentWorkspace == null || _currentWorkspace.Sheets.Count == 0)
+                {
+                    _lastLoadedRecord = null;
+                    SetEmptyWorkspaceState("تعذر فتح سجل التقييم المحدد.");
+                    return;
+                }
+
+                _hasUnsavedChanges = false;
+                _lastLoadedRecord = selectedRec;
+                UpdateSaveBalancingDirtyLabel();
+
+                foreach (var sh in _currentWorkspace.Sheets)
+                {
+                    foreach (var empRow in sh.EmployeeRows)
+                    {
+                        empRow.PropertyChanged -= BalancingDirtyRow_PropertyChanged;
+                        empRow.PropertyChanged += BalancingDirtyRow_PropertyChanged;
+                    }
+                }
+
+                bool canEdit = CanEditBalancing && _currentWorkspace.CanBeModified && !_currentWorkspace.IsMonthLocked;
+                BtnSaveBalancing.IsEnabled = canEdit;
+                BtnIncreaseAllTemplate.IsEnabled = canEdit;
+                BtnDecreaseAllTemplate.IsEnabled = canEdit;
+                BtnResetAllTemplateZero.IsEnabled = canEdit;
+                BtnIncreaseSelectedEmp.IsEnabled = canEdit;
+                BtnDecreaseSelectedEmp.IsEnabled = canEdit;
+                BtnResetSelectedEmp.IsEnabled = canEdit;
+
+                ActivateSheet(_currentWorkspace.Sheets[0]);
             }
+            finally
+            {
+                _isLoadingWorkspace = false;
+            }
+        }
 
-            bool canEdit = CanEditBalancing && _currentWorkspace.CanBeModified;
-            BtnSaveBalancing.IsEnabled = canEdit;
-            BtnIncreaseAllTemplate.IsEnabled = canEdit;
-            BtnDecreaseAllTemplate.IsEnabled = canEdit;
-            BtnResetAllTemplateZero.IsEnabled = canEdit;
-            BtnIncreaseSelectedEmp.IsEnabled = canEdit;
-            BtnDecreaseSelectedEmp.IsEnabled = canEdit;
-            BtnResetSelectedEmp.IsEnabled = canEdit;
-
-            ActivateSheet(_currentWorkspace.Sheets[0]);
+        private void BalancingDirtyRow_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(WeeklyScoreRowViewModel.BalancingDelta))
+            {
+                MarkBalancingDirty();
+            }
         }
 
         private void ActivateSheet(WeeklyEntrySheetModel sheet)
@@ -165,7 +339,7 @@ namespace SchoolEvaluationERP.Views
             TxtOpenedRecordHeader.Text = $"سجل المقيم: {_currentWorkspace.EvaluatorName}{grpText}  —  شهر {mName} {_currentWorkspace.EvalYear} م";
             BadgeRecordAverage.Visibility = Visibility.Visible;
 
-            RebuildBalancingDataGrid(CanEditBalancing && _currentWorkspace.CanBeModified);
+            RebuildBalancingDataGrid(CanEditBalancing && _currentWorkspace.CanBeModified && !_currentWorkspace.IsMonthLocked);
             ApplyEmployeeSearchFilter();
             RebuildBottomSheetTabsBar();
             UpdateLiveAveragesBadges();
@@ -629,9 +803,10 @@ namespace SchoolEvaluationERP.Views
             UpdateLiveAveragesBadges();
         }
 
-        private async void BtnSaveBalancing_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> SaveBalancingCoreAsync(bool showSuccessMessage, bool reloadAfterSave)
         {
-            if (_currentWorkspace == null || !CanEditBalancing) return;
+            if (_currentWorkspace == null || !CanEditCurrentWorkspace)
+                return false;
 
             GridBalancingScores.CommitEdit(DataGridEditingUnit.Cell, true);
             GridBalancingScores.CommitEdit(DataGridEditingUnit.Row, true);
@@ -645,19 +820,31 @@ namespace SchoolEvaluationERP.Views
             }
             finally
             {
-                BtnSaveBalancing.IsEnabled = CanEditBalancing;
+                BtnSaveBalancing.IsEnabled = CanEditCurrentWorkspace;
             }
-
-            MessageBox.Show(
-                message,
-                isSuccess ? "تم حفظ نسب الموازنة" : "تنبيه",
-                MessageBoxButton.OK,
-                isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
 
             if (isSuccess)
             {
-                await LoadEvaluatorRecordsForPeriodAsync();
+                _hasUnsavedChanges = false;
+                UpdateSaveBalancingDirtyLabel();
+                if (showSuccessMessage)
+                {
+                    MessageBox.Show(message, "تم حفظ نسب الموازنة", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                if (reloadAfterSave)
+                {
+                    await LoadEvaluatorRecordsForPeriodAsync();
+                }
+                return true;
             }
+
+            MessageBox.Show(message, "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        private async void BtnSaveBalancing_Click(object sender, RoutedEventArgs e)
+        {
+            await SaveBalancingCoreAsync(showSuccessMessage: true, reloadAfterSave: true);
         }
     }
 }

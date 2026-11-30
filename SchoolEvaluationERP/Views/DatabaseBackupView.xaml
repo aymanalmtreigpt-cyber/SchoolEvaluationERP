@@ -4,204 +4,408 @@
              FlowDirection="RightToLeft"
              FontFamily="Segoe UI">
 
-    <Grid Margin="6">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="2">
+        <StackPanel Margin="4">
 
-        <!-- 0: ملخص حالة قاعدة البيانات الحالية -->
-        <Border Grid.Row="0" Style="{StaticResource CardStyle}" Padding="18" Margin="0,0,0,14">
+            <!-- 0: ملخص حالة قاعدة البيانات الحالية -->
+            <Border Style="{StaticResource CardStyle}" Padding="16,14" Margin="0,0,0,12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="12"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0">
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="إدارة النسخ الاحتياطي التلقائي واليدوي واستعادة قاعدة البيانات (خاص بمدير النظام Admin)"
+                                           FontSize="17" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,0,10,0" VerticalAlignment="Center"/>
+
+                                <Border x:Name="BadgeSensitiveUnlockTimer"
+                                        Background="#ECFDF5" BorderBrush="#10B981" BorderThickness="1"
+                                        CornerRadius="6" Padding="8,3" Visibility="Collapsed" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="TxtSensitiveUnlockTimer"
+                                                   Text="🔓 الحذف والاستعادة مفعّلان: 02:00"
+                                                   FontSize="11.5" FontWeight="Bold" Foreground="#065F46"
+                                                   VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <Button Content="🔒 قفل الآن"
+                                                Style="{StaticResource SecondaryButton}"
+                                                Height="22" Padding="8,0" FontSize="11"
+                                                ToolTip="إنهاء مهلة الدقيقتين فوراً وإعادة طلب كلمة المرور عند أي حذف أو استعادة"
+                                                Click="BtnLockSensitiveNow_Click"/>
+                                    </StackPanel>
+                                </Border>
+                            </WrapPanel>
+                            <TextBlock x:Name="TxtDbConnectionInfo"
+                                       Text="قاعدة البيانات النشطة: SchoolEvaluationDB"
+                                       FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1" Content="🔄 تحديث الإحصائيات وقائمة السيرفر"
+                                Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0"
+                                Click="BtnRefreshStats_Click"/>
+                    </Grid>
+
+                    <Grid Grid.Row="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="الفروع والفئات" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtStatBranchesCats" Text="0 فرع / 0 فئة" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="2" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="إجمالي المقيمين" FontSize="11.5" Foreground="#1E40AF" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtStatEvaluators" Text="0 مقيم" FontSize="15" FontWeight="Bold" Foreground="#1E40AF" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="4" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="إجمالي الموظفين" FontSize="11.5" Foreground="#047857" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtStatEmployees" Text="0 موظف" FontSize="15" FontWeight="Bold" Foreground="#047857" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="6" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="قوالب التقييم الفعالة" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtStatTemplates" Text="0 قالب" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="8" Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="سجلات التقييم الشهرية" FontSize="11.5" Foreground="#92400E" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtStatRecords" Text="0 سجل" FontSize="15" FontWeight="Bold" Foreground="#92400E" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Column="10" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,7">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="حسابات المستخدمين" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtStatUsers" Text="0 مستخدم" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- 1: بطاقة النسخ الاحتياطي التلقائي اليومي على السيرفر (مجلد مستقل لكل شهر — تفريغ يدوي فقط) -->
+            <Border Style="{StaticResource CardStyle}" Padding="18,16" Margin="0,0,0,12">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                            <TextBlock Text="🛡 النسخ الاحتياطي التلقائي اليومي على السيرفر (مجلد منفصل لكل شهر)"
+                                       FontSize="16.5" FontWeight="Bold" Foreground="#0F172A" TextWrapping="Wrap"/>
+                            <TextBlock Text="يحفظ النظام تلقائياً نسخة يومية واحدة عند دخول أول مستخدم في اليوم (عبر شبكة LAN دون تأخير)، بالإضافة إلى نسخة أرشيفية عند إغلاق أي شهر نهائياً، مع تنظيم كل شهر في مجلد مستقل باسم (السنة-الشهر_اسم الشهر) والاحتفاظ بكامل النسخ دون حذف تلقائي."
+                                       FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+
+                        <Button Grid.Column="1" x:Name="BtnTriggerServerBackupNow"
+                                Content="⚡ حفظ نسخة على السيرفر الآن"
+                                Style="{StaticResource PrimaryButton}" Background="#059669"
+                                Height="37" Padding="16,0" FontSize="13" VerticalAlignment="Top"
+                                ToolTip="إنشاء وحفظ نسخة احتياطية فورية داخل مجلد الشهر الحالي على قرص السيرفر"
+                                Click="BtnTriggerServerBackupNow_Click"/>
+                    </Grid>
+
+                    <!-- شريط حالة نسخة اليوم على السيرفر -->
+                    <Border x:Name="BannerServerAutoStatus"
+                            Background="#ECFDF5" BorderBrush="#6EE7B7" BorderThickness="1"
+                            CornerRadius="8" Padding="12,8" Margin="0,0,0,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBlock Grid.Column="0" x:Name="TxtServerAutoStatus"
+                                       Text="جاري فحص حالة النسخة اليومية على السيرفر..."
+                                       FontSize="12.5" FontWeight="Bold" Foreground="#065F46"
+                                       VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+
+                            <Border Grid.Column="1" Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="6" Padding="10,3" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtServerArchiveSummaryBadge"
+                                           Text="إجمالي الشهور: 0  |  إجمالي النسخ: 0"
+                                           FontSize="12" FontWeight="Bold" Foreground="#1E293B"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- إعداد مسار المجلد الرئيسي على قرص السيرفر -->
+                    <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="مسار المجلد الرئيسي للنسخ التلقائية على قرص السيرفر (مثلاً D:\SchoolERP_Backups — تُنشأ بداخله مجلدات الشهور تلقائياً):"
+                                       FontSize="12.5" FontWeight="Bold" Foreground="#1E293B" Margin="0,0,0,6" TextWrapping="Wrap"/>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="8"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <TextBox Grid.Column="0" x:Name="TxtServerAutoBackupRoot"
+                                         Style="{StaticResource ModernTextBox}"
+                                         Height="36" FlowDirection="LeftToRight"
+                                         ToolTip="مسار محلي داخل قرص جهاز السيرفر الرئيسي الذي يعمل عليه SQL Server"/>
+
+                                <Button Grid.Column="2" x:Name="BtnSaveServerRootPath"
+                                        Content="💾 حفظ مسار السيرفر"
+                                        Style="{StaticResource PrimaryButton}" Height="36" Padding="14,0"
+                                        Click="BtnSaveServerRootPath_Click"/>
+
+                                <Button Grid.Column="4" x:Name="BtnResetServerRootPath"
+                                        Content="↺ المسار الافتراضي"
+                                        Style="{StaticResource SecondaryButton}" Height="36" Padding="12,0"
+                                        ToolTip="العودة إلى مجلد النسخ الآمن الافتراضي الخاص بـ SQL Server"
+                                        Click="BtnResetServerRootPath_Click"/>
+
+                                <Button Grid.Column="6" x:Name="BtnOpenServerFolderLocal"
+                                        Content="📂 فتح المجلد"
+                                        Style="{StaticResource SecondaryButton}" Height="36" Padding="12,0"
+                                        Visibility="Collapsed"
+                                        ToolTip="فتح مجلد النسخ الاحتياطية في مستكشف الويندوز (متاح عند فتح البرنامج من جهاز السيرفر نفسه)"
+                                        Click="BtnOpenServerFolderLocal_Click"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- شريط فلترة مجلدات الشهور والتفريغ اليدوي للنسخ القديمة -->
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                        <TextBlock Text="📁 تصفية حسب مجلد الشهر:" FontSize="12.5" FontWeight="Bold"
+                                   VerticalAlignment="Center" Margin="0,0,8,4"/>
+
+                        <ComboBox x:Name="CmbServerMonthFolder"
+                                  Style="{StaticResource ModernComboBox}"
+                                  Width="320" Height="34" Margin="0,0,10,4"
+                                  DisplayMemberPath="DisplayText"
+                                  SelectionChanged="CmbServerMonthFolder_SelectionChanged"/>
+
+                        <Button x:Name="BtnClearSelectedMonthFolder"
+                                Content="🧹 تفريغ / حذف نسخ الشهر المحدد يدوياً..."
+                                Style="{StaticResource DangerButton}"
+                                Height="34" Padding="14,0" FontSize="12.5" Margin="0,0,8,4"
+                                IsEnabled="False"
+                                ToolTip="اختر مجلد شهر قديم من القائمة لتفريغ وحذف نسخه يدوياً لتوفير المساحة متى شئت"
+                                Click="BtnClearSelectedMonthFolder_Click"/>
+                    </WrapPanel>
+
+                    <!-- جدول النسخ المحفوظة على السيرفر -->
+                    <DataGrid x:Name="GridServerAutoBackups"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              CanUserSortColumns="True"
+                              SelectionMode="Single"
+                              SelectionUnit="FullRow"
+                              MinHeight="170"
+                              MaxHeight="320"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Auto">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="م" Binding="{Binding RowNumber}" Width="44" MinWidth="40"/>
+
+                            <DataGridTextColumn Header="مجلد الشهر (السنة والشهر)"
+                                                Binding="{Binding MonthFolderName}"
+                                                FontWeight="Bold"
+                                                Width="165" MinWidth="145"/>
+
+                            <DataGridTemplateColumn Header="نوع النسخة" Width="155" MinWidth="140">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{Binding BackupTypeBgHex}" CornerRadius="6" Padding="8,3" Margin="4,2"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding BackupTypeDisplay}"
+                                                       Foreground="{Binding BackupTypeFgHex}"
+                                                       FontWeight="Bold" FontSize="11.5"/>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTextColumn Header="اسم ملف النسخة على السيرفر"
+                                                Binding="{Binding FileName}"
+                                                Width="*" MinWidth="220">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FlowDirection" Value="LeftToRight"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Padding" Value="6,0"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="تاريخ ووقت الحفظ"
+                                                Binding="{Binding CreatedAtDisplay}"
+                                                Width="155" MinWidth="140"/>
+
+                            <DataGridTextColumn Header="الحجم"
+                                                Binding="{Binding SizeDisplay}"
+                                                Width="90" MinWidth="80"/>
+
+                            <DataGridTemplateColumn Header="استعادة / حذف يدوي" Width="175" MinWidth="165">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Button Content="♻️ استعادة"
+                                                    Style="{StaticResource SecondaryButton}"
+                                                    Background="#FFFBEB" BorderBrush="#F59E0B" Foreground="#92400E" FontWeight="Bold"
+                                                    Height="27" Padding="10,0" FontSize="11.5" Margin="0,0,6,0"
+                                                    ToolTip="استعادة قاعدة البيانات مباشرة من هذه النسخة الموجودة على السيرفر"
+                                                    Click="BtnRestoreRowServerBackup_Click"/>
+
+                                            <Button Content="🗑 حذف"
+                                                    Style="{StaticResource DangerButton}"
+                                                    Height="27" Padding="10,0" FontSize="11.5"
+                                                    ToolTip="حذف ملف هذه النسخة يدوياً من السيرفر"
+                                                    Click="BtnDeleteRowServerBackup_Click"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+
+            <!-- 2: قسم النسخ الخارجي اليدوي (فلاش USB / جهاز آخر) + قسم الاستعادة من ملف خارجي -->
             <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="14"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="300"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*" MinWidth="300"/>
+                </Grid.ColumnDefinitions>
 
-                <Grid Grid.Row="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
+                <!-- البطاقة اليمنى: إنشاء نسخة احتياطية خارجية (Backup) -->
+                <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="20">
+                    <StackPanel>
+                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="📥 1. تصدير نسخة احتياطية خارجية (إلى هذا الجهاز أو فلاش USB)"
+                                           FontSize="15.5" FontWeight="Bold" Foreground="#1E3A8A" TextWrapping="Wrap"/>
+                                <TextBlock Text="يحفظ نسخة مستقلة من جميع بيانات النظام في أي مسار تختاره على جهازك الحالي أو قرص خارجي بصيغة (.bak) أو بصيغة النسخة المحمولة (.erpbackup)."
+                                           FontSize="12" Foreground="#1E40AF" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
 
-                    <StackPanel Grid.Column="0">
-                        <TextBlock Text="إدارة النسخ الاحتياطي واستعادة قاعدة البيانات (خاص بمدير النظام Admin)"
-                                   FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="TxtDbConnectionInfo"
-                                   Text="قاعدة البيانات النشطة: SchoolEvaluationDB"
-                                   FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0"/>
+                        <TextBlock Text="مكان تخزين واسم ملف النسخة الخارجية:" FontWeight="Bold" FontSize="13" Margin="0,0,0,6"/>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <TextBox Grid.Column="0" x:Name="TxtBackupTargetPath"
+                                     Style="{StaticResource ModernTextBox}"
+                                     FlowDirection="LeftToRight"
+                                     ToolTip="مسار حفظ ملف النسخة الاحتياطية"/>
+
+                            <Button Grid.Column="2" Content="📂 تحديد مكان الحفظ..."
+                                    Style="{StaticResource SecondaryButton}" Height="38" Padding="14,0"
+                                    Click="BtnBrowseBackupTarget_Click"/>
+                        </Grid>
+
+                        <TextBlock Text="💡 لحفظ نسخة على فلاش USB خارجي من أي جهاز على الشبكة، اختر صيغة (.erpbackup) المحمولة أو (.bak) على جهاز السيرفر."
+                                   FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+
+                        <Button x:Name="BtnExecuteBackup"
+                                Content="💾 إنشاء وحفظ النسخة الخارجية الآن"
+                                Style="{StaticResource PrimaryButton}"
+                                Height="42" FontSize="14"
+                                Click="BtnExecuteBackup_Click"/>
+
+                        <Border x:Name="BannerBackupStatus" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,14,0,0" Visibility="Collapsed">
+                            <TextBlock x:Name="TxtBackupStatusMessage" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#047857" FontSize="12.5"/>
+                        </Border>
                     </StackPanel>
+                </Border>
 
-                    <Button Grid.Column="1" Content="🔄 تحديث إحصائيات القاعدة"
-                            Style="{StaticResource SecondaryButton}" Height="36" Padding="14,0"
-                            Click="BtnRefreshStats_Click"/>
-                </Grid>
+                <GridSplitter Grid.Column="1" Style="{StaticResource VerticalGridSplitterStyle}" ToolTip="اسحب لتغيير عرض بطاقتي النسخ الاحتياطي والاستعادة"/>
 
-                <Grid Grid.Row="2">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="10"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
+                <!-- البطاقة اليسرى: استعادة من ملف خارجي محدد (Restore) -->
+                <Border Grid.Column="2" Style="{StaticResource CardStyle}" Padding="20">
+                    <StackPanel>
+                        <Border Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="♻️ 2. استعادة قاعدة البيانات من ملف خارجي محدد"
+                                           FontSize="15.5" FontWeight="Bold" Foreground="#92400E" TextWrapping="Wrap"/>
+                                <TextBlock Text="يتيح لك استرجاع قاعدة البيانات بالكامل من ملف نسخة خارجية محفوظة لديك على الكمبيوتر أو الفلاش (.bak أو .erpbackup)."
+                                           FontSize="12" Foreground="#B45309" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
 
-                    <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,8">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="الفروع والفئات" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtStatBranchesCats" Text="0 فرع / 0 فئة" FontSize="15.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Border>
+                        <TextBlock Text="ملف النسخة الاحتياطية المراد استعادته:" FontWeight="Bold" FontSize="13" Margin="0,0,0,6"/>
 
-                    <Border Grid.Column="2" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="12,8">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="إجمالي المقيمين" FontSize="12" Foreground="#1E40AF" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtStatEvaluators" Text="0 مقيم" FontSize="15.5" FontWeight="Bold" Foreground="#1E40AF" HorizontalAlignment="Center" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Border>
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="4" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,8">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="إجمالي الموظفين" FontSize="12" Foreground="#047857" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtStatEmployees" Text="0 موظف" FontSize="15.5" FontWeight="Bold" Foreground="#047857" HorizontalAlignment="Center" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Border>
+                            <TextBox Grid.Column="0" x:Name="TxtRestoreSourcePath"
+                                     Style="{StaticResource ModernTextBox}"
+                                     FlowDirection="LeftToRight"
+                                     ToolTip="اختر ملف النسخة الاحتياطية (.bak أو .erpbackup) المراد استعادته"/>
 
-                    <Border Grid.Column="6" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,8">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="قوالب التقييم الفعالة" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtStatTemplates" Text="0 قالب" FontSize="15.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Border>
+                            <Button Grid.Column="2" Content="📂 اختيار ملف النسخة..."
+                                    Style="{StaticResource SecondaryButton}" Height="38" Padding="14,0"
+                                    Click="BtnBrowseRestoreSource_Click"/>
+                        </Grid>
 
-                    <Border Grid.Column="8" Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="8" Padding="12,8">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="سجلات التقييم الشهرية" FontSize="12" Foreground="#92400E" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtStatRecords" Text="0 سجل" FontSize="15.5" FontWeight="Bold" Foreground="#92400E" HorizontalAlignment="Center" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Border>
+                        <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,14">
+                            <TextBlock Text="⚠️ تنبيه هام: عند استعادة نسخة احتياطية سيتم استبدال البيانات الحالية ببيانات النسخة المختارة (يحفظ النظام تلقائياً نسخة أمان إضافية قبل الاستعادة)."
+                                       FontSize="11.5" Foreground="#B91C1C" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        </Border>
 
-                    <Border Grid.Column="10" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,8">
-                        <StackPanel HorizontalAlignment="Center">
-                            <TextBlock Text="حسابات المستخدمين" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
-                            <TextBlock x:Name="TxtStatUsers" Text="0 مستخدم" FontSize="15.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
-                        </StackPanel>
-                    </Border>
-                </Grid>
+                        <Button x:Name="BtnExecuteRestore"
+                                Content="♻️ استعادة قاعدة البيانات من الملف الخارجي الآن"
+                                Style="{StaticResource DangerButton}"
+                                Height="42" FontSize="14"
+                                Click="BtnExecuteRestore_Click"/>
+
+                        <Border x:Name="BannerRestoreStatus" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,14,0,0" Visibility="Collapsed">
+                            <TextBlock x:Name="TxtRestoreStatusMessage" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#047857" FontSize="12.5"/>
+                        </Border>
+                    </StackPanel>
+                </Border>
             </Grid>
-        </Border>
 
-        <!-- 1: قسم إنشاء النسخة الاحتياطية + قسم استعادة النسخة الاحتياطية -->
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" MinWidth="300"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*" MinWidth="300"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- البطاقة اليمنى: إنشاء نسخة احتياطية جديدة (Backup) -->
-            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="22">
-                <StackPanel>
-                    <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
-                        <StackPanel>
-                            <TextBlock Text="📥 1. إنشاء نسخة احتياطية لقاعدة البيانات (Backup)"
-                                       FontSize="16.5" FontWeight="Bold" Foreground="#1E3A8A"/>
-                            <TextBlock Text="يحفظ نسخة كاملة من جميع بيانات النظام (الفروع، الفئات، حدود الحوافز، المقيمين، الموظفين، القوالب، التقييمات الشهرية، نسب الموازنة، وحسابات المستخدمين) في المكان الذي تحدده."
-                                       FontSize="12.5" Foreground="#1E40AF" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="مكان تخزين واسم ملف النسخة الاحتياطية:" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,6"/>
-
-                    <Grid Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="8"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <TextBox Grid.Column="0" x:Name="TxtBackupTargetPath"
-                                 Style="{StaticResource ModernTextBox}"
-                                 FlowDirection="LeftToRight"
-                                 ToolTip="مسار حفظ ملف النسخة الاحتياطية"/>
-
-                        <Button Grid.Column="2" Content="📂 تحديد مكان الحفظ..."
-                                Style="{StaticResource SecondaryButton}" Height="38" Padding="14,0"
-                                Click="BtnBrowseBackupTarget_Click"/>
-                    </Grid>
-
-                    <TextBlock Text="💡 يمكنك حفظ النسخة بصيغة SQL Server القياسية (.bak) أو بصيغة النسخة الشاملة المحمولة (.erpbackup) على القرص الصلب أو فلاش خارجي (USB)."
-                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,18"/>
-
-                    <Button x:Name="BtnExecuteBackup"
-                            Content="💾 إنشاء وحفظ النسخة الاحتياطية الآن"
-                            Style="{StaticResource PrimaryButton}"
-                            Height="44" FontSize="14.5"
-                            Click="BtnExecuteBackup_Click"/>
-
-                    <Border x:Name="BannerBackupStatus" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,16,0,0" Visibility="Collapsed">
-                        <TextBlock x:Name="TxtBackupStatusMessage" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#047857" FontSize="12.5"/>
-                    </Border>
-                </StackPanel>
-            </Border>
-
-            <GridSplitter Grid.Column="1" Style="{StaticResource VerticalGridSplitterStyle}" ToolTip="اسحب لتغيير عرض بطاقتي النسخ الاحتياطي والاستعادة"/>
-
-            <!-- البطاقة اليسرى: استعادة نسخة احتياطية سابقة (Restore) -->
-            <Border Grid.Column="2" Style="{StaticResource CardStyle}" Padding="22">
-                <StackPanel>
-                    <Border Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,16">
-                        <StackPanel>
-                            <TextBlock Text="♻️ 2. استعادة قاعدة البيانات من نسخة احتياطية (Restore)"
-                                       FontSize="16.5" FontWeight="Bold" Foreground="#92400E"/>
-                            <TextBlock Text="يتيح لك استرجاع قاعدة البيانات بالكامل من أي نسخة احتياطية سابقة قمت بحفظها (.bak أو .erpbackup) في أي وقت."
-                                       FontSize="12.5" Foreground="#B45309" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="ملف النسخة الاحتياطية المراد استعادته:" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,6"/>
-
-                    <Grid Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="8"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <TextBox Grid.Column="0" x:Name="TxtRestoreSourcePath"
-                                 Style="{StaticResource ModernTextBox}"
-                                 FlowDirection="LeftToRight"
-                                 ToolTip="اختر ملف النسخة الاحتياطية (.bak أو .erpbackup) المراد استعادته"/>
-
-                        <Button Grid.Column="2" Content="📂 اختيار ملف النسخة..."
-                                Style="{StaticResource SecondaryButton}" Height="38" Padding="14,0"
-                                Click="BtnBrowseRestoreSource_Click"/>
-                    </Grid>
-
-                    <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,18">
-                        <TextBlock Text="⚠️ تنبيه هام: عند استعادة نسخة احتياطية، سيتم استبدال البيانات الحالية في النظام ببيانات النسخة الاحتياطية المختارة. يُنصح بأخذ نسخة احتياطية للوضع الحالي أولاً قبل الاستعادة."
-                                   FontSize="12" Foreground="#B91C1C" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    </Border>
-
-                    <Button x:Name="BtnExecuteRestore"
-                            Content="♻️ استعادة قاعدة البيانات من الملف المحدد الآن"
-                            Style="{StaticResource DangerButton}"
-                            Height="44" FontSize="14.5"
-                            Click="BtnExecuteRestore_Click"/>
-
-                    <Border x:Name="BannerRestoreStatus" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,16,0,0" Visibility="Collapsed">
-                        <TextBlock x:Name="TxtRestoreStatusMessage" TextWrapping="Wrap" FontWeight="SemiBold" Foreground="#047857" FontSize="12.5"/>
-                    </Border>
-                </StackPanel>
-            </Border>
-        </Grid>
-    </Grid>
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>
-

@@ -10,11 +10,14 @@ using SchoolEvaluationERP.Services;
 
 namespace SchoolEvaluationERP.Views
 {
-    public partial class UserManagementView : UserControl
+    public partial class UserManagementView : UserControl, IUnsavedChangesGuard
     {
         private readonly AuthService _authService = new();
         private int _editingUserId = 0;
         private List<PermissionRowViewModel> _currentPermissions = new();
+        private string _cleanFormSignature = string.Empty;
+        private UserDto? _lastSelectedUser;
+        private bool _isSuppressingUserSelection;
 
         private static List<PermissionRowViewModel>? _copiedPermissionsBuffer;
         private static bool _copiedIsAdminFlag;
@@ -24,6 +27,52 @@ namespace SchoolEvaluationERP.Views
         private bool CanUpdate => AuthService.CurrentSession?.HasPermission("UserManagement", "update") == true;
         private bool CanDelete => AuthService.CurrentSession?.HasPermission("UserManagement", "delete") == true;
         private bool IsCurrentUserAdmin => AuthService.CurrentSession?.IsAdmin == true;
+
+        private string CaptureCurrentFormSignature()
+        {
+            if (TxtEditUsername == null || _currentPermissions == null)
+                return string.Empty;
+
+            string permsPart = string.Join(";", _currentPermissions.Select(p =>
+                $"{p.ModuleCode}:{(p.CanRead ? 1 : 0)}{(p.CanInsert ? 1 : 0)}{(p.CanUpdate ? 1 : 0)}{(p.CanDelete ? 1 : 0)}"));
+
+            return $"{_editingUserId}|{(TxtEditUsername.Text ?? string.Empty).Trim()}|{(TxtEditFullName.Text ?? string.Empty).Trim()}|{(TxtEditPlainPassword.Text ?? string.Empty).Trim()}|{ChkIsAdmin.IsChecked == true}|{ChkMustChangePwd.IsChecked == true}|{ChkIsActive.IsChecked == true}|{permsPart}";
+        }
+
+        private void MarkCurrentUserFormAsClean()
+        {
+            _cleanFormSignature = CaptureCurrentFormSignature();
+        }
+
+        public bool HasUnsavedChanges =>
+            FormInputsContainer != null &&
+            FormInputsContainer.IsEnabled &&
+            !string.IsNullOrEmpty(_cleanFormSignature) &&
+            !string.Equals(CaptureCurrentFormSignature(), _cleanFormSignature, System.StringComparison.Ordinal);
+
+        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
+        {
+            if (!HasUnsavedChanges)
+                return true;
+
+            var choice = UnsavedChangesPromptHelper.ShowSaveDiscardCancelPrompt(
+                "تعديلات غير محفوظة — المستخدمون والصلاحيات",
+                "توجد بيانات أو صلاحيات مستخدم تم تعديلها ولم يتم حفظها بعد.",
+                actionLabel);
+
+            if (choice == MessageBoxResult.Yes)
+            {
+                return await SaveUserFormCoreAsync(showSuccessMessage: false);
+            }
+
+            if (choice == MessageBoxResult.No)
+            {
+                MarkCurrentUserFormAsClean();
+                return true;
+            }
+
+            return false;
+        }
 
         public UserManagementView()
         {
@@ -111,7 +160,10 @@ namespace SchoolEvaluationERP.Views
             }
 
             _editingUserId = 0;
+            _lastSelectedUser = null;
+            _isSuppressingUserSelection = true;
             GridUsers.SelectedItem = null;
+            _isSuppressingUserSelection = false;
             TxtFormTitle.Text = "إنشاء حساب مستخدم جديد";
             LblPasswordField.Text = "كلمة المرور الابتدائية (تُسلم للموظف)";
             TxtEditUsername.Text = string.Empty;
@@ -127,10 +179,14 @@ namespace SchoolEvaluationERP.Views
             GridPermissions.ItemsSource = _currentPermissions;
 
             ApplyFormPermissionState(isNewMode: true, targetUserIsAdmin: false);
+            MarkCurrentUserFormAsClean();
         }
 
-        private void BtnNewUser_Click(object sender, RoutedEventArgs e)
+        private async void BtnNewUser_Click(object sender, RoutedEventArgs e)
         {
+            if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("فتح نموذج مستخدم جديد"))
+                return;
+
             PrepareNewUserForm();
             TxtEditUsername.Focus();
         }
@@ -142,16 +198,34 @@ namespace SchoolEvaluationERP.Views
 
         private async void GridUsers_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_isSuppressingUserSelection)
+                return;
+
             if (GridUsers.SelectedItem is not UserDto selected)
             {
-                if (_editingUserId != 0 && CanInsert)
+                if (_editingUserId != 0 && CanInsert && !HasUnsavedChanges)
                 {
                     PrepareNewUserForm();
                 }
                 return;
             }
 
+            if (selected.UserID != _editingUserId && HasUnsavedChanges)
+            {
+                _isSuppressingUserSelection = true;
+                GridUsers.SelectedItem = _lastSelectedUser;
+                _isSuppressingUserSelection = false;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync($"الانتقال لحساب ({selected.FullName})"))
+                    return;
+
+                _isSuppressingUserSelection = true;
+                GridUsers.SelectedItem = selected;
+                _isSuppressingUserSelection = false;
+            }
+
             _editingUserId = selected.UserID;
+            _lastSelectedUser = selected;
             TxtFormTitle.Text = CanUpdate
                 ? $"تعديل حساب وصلاحيات: {selected.FullName}"
                 : $"عرض بيانات وصلاحيات: {selected.FullName} (قراءة فقط)";
@@ -167,6 +241,7 @@ namespace SchoolEvaluationERP.Views
             GridPermissions.ItemsSource = _currentPermissions;
 
             ApplyFormPermissionState(isNewMode: false, targetUserIsAdmin: selected.IsAdmin);
+            MarkCurrentUserFormAsClean();
         }
 
         private void ChkIsAdmin_Changed(object sender, RoutedEventArgs e)
@@ -308,7 +383,7 @@ namespace SchoolEvaluationERP.Views
                 MessageBoxImage.Information);
         }
 
-        private async void BtnSaveUser_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> SaveUserFormCoreAsync(bool showSuccessMessage)
         {
             var dto = new UserDto
             {
@@ -333,14 +408,41 @@ namespace SchoolEvaluationERP.Views
             var (isSuccess, message) = await _authService.SaveUserWithPermissionsAsync(dto, plainPwd, _currentPermissions);
             BtnSaveUser.IsEnabled = true;
 
-            MessageBox.Show(message, isSuccess ? "نجاح العملية" : "تنبيه صلاحيات", MessageBoxButton.OK, isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
-
             if (isSuccess)
             {
+                MarkCurrentUserFormAsClean();
+                if (showSuccessMessage)
+                {
+                    MessageBox.Show(message, "نجاح العملية", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+
+                _isSuppressingUserSelection = true;
                 await LoadUsersListAsync();
-                if (_editingUserId == 0 && CanInsert)
+                _isSuppressingUserSelection = false;
+
+                if (_editingUserId == 0 && CanInsert && showSuccessMessage)
+                {
                     PrepareNewUserForm();
+                }
+                else if (_editingUserId > 0 && GridUsers.ItemsSource is IEnumerable<UserDto> list)
+                {
+                    _isSuppressingUserSelection = true;
+                    _lastSelectedUser = list.FirstOrDefault(u => u.UserID == _editingUserId);
+                    GridUsers.SelectedItem = _lastSelectedUser;
+                    _isSuppressingUserSelection = false;
+                    TxtEditPlainPassword.Text = string.Empty;
+                    MarkCurrentUserFormAsClean();
+                }
+                return true;
             }
+
+            MessageBox.Show(message, "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        private async void BtnSaveUser_Click(object sender, RoutedEventArgs e)
+        {
+            await SaveUserFormCoreAsync(showSuccessMessage: true);
         }
 
         private async void BtnDeleteUser_Click(object sender, RoutedEventArgs e)

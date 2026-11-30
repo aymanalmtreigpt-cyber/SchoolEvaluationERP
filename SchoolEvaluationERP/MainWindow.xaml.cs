@@ -1,8 +1,14 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
+using SchoolEvaluationERP.Models;
 using SchoolEvaluationERP.Services;
 using SchoolEvaluationERP.Views;
 
@@ -14,6 +20,8 @@ namespace SchoolEvaluationERP
         private bool _isSidebarCollapsed;
         private double _savedSidebarWidth = 260;
         private bool _bypassClosingPrompt;
+        private bool _isClosingConfirmationInProgress;
+        private bool _isNavigationInProgress;
 
         public MainWindow()
         {
@@ -22,6 +30,7 @@ namespace SchoolEvaluationERP
 
             _navButtons = new List<Button>
             {
+                NavHomeDashboard,
                 NavMasterData,
                 NavIncentiveBasics,
                 NavTemplates,
@@ -34,6 +43,59 @@ namespace SchoolEvaluationERP
             };
 
             ApplyUserSessionAndPermissions();
+        }
+
+        public static async Task ShowGlobalBusyAsync(string title, string subtitle = "يرجى الانتظار قليلاً حتى تكتمل العملية...")
+        {
+            if (Application.Current?.MainWindow is MainWindow mw)
+            {
+                mw.SetBusyOverlayInternal(true, title, subtitle);
+                await mw.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Render);
+            }
+        }
+
+        public static void UpdateGlobalBusyText(string title, string? subtitle = null)
+        {
+            if (Application.Current?.MainWindow is MainWindow mw)
+            {
+                mw.SetBusyOverlayInternal(true, title, subtitle);
+            }
+        }
+
+        public static void HideGlobalBusy()
+        {
+            if (Application.Current?.MainWindow is MainWindow mw)
+            {
+                mw.SetBusyOverlayInternal(false, null, null);
+            }
+        }
+
+        private void SetBusyOverlayInternal(bool isVisible, string? title, string? subtitle)
+        {
+            if (GlobalBusyOverlay == null) return;
+
+            if (isVisible)
+            {
+                if (!string.IsNullOrWhiteSpace(title))
+                    TxtGlobalBusyTitle.Text = title;
+                if (!string.IsNullOrWhiteSpace(subtitle))
+                    TxtGlobalBusySubtitle.Text = subtitle;
+
+                if (GlobalBusyOverlay.Visibility != Visibility.Visible)
+                {
+                    GlobalBusyOverlay.Visibility = Visibility.Visible;
+                    var spinAnim = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromSeconds(0.85)))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever
+                    };
+                    GlobalSpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, spinAnim);
+                }
+            }
+            else
+            {
+                GlobalSpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+                GlobalBusyOverlay.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void BtnToggleSidebar_Click(object sender, RoutedEventArgs e)
@@ -73,125 +135,179 @@ namespace SchoolEvaluationERP
             }
 
             TxtCurrentUserName.Text = session.FullName;
-            TxtCurrentUserRole.Text = session.IsAdmin ? "مدير النظام (صلاحية كاملة)" : $"حساب مستخدم ({session.Username})";
-
-            Button? firstAllowedButton = null;
+            TxtCurrentUserRole.Text = session.IsAdmin ? "مدير النظام (صلاحية كاملة)" : $"مستخدم عادي ({session.Username})";
 
             foreach (var btn in _navButtons)
             {
                 string moduleCode = btn.Tag?.ToString() ?? string.Empty;
-                bool canRead = moduleCode == "DatabaseBackup" ? session.IsAdmin : session.HasPermission(moduleCode, "read");
+                bool canRead = moduleCode switch
+                {
+                    "HomeDashboard" => true,
+                    "DatabaseBackup" => session.IsAdmin,
+                    _ => session.HasPermission(moduleCode, "read")
+                };
 
                 btn.Visibility = canRead ? Visibility.Visible : Visibility.Collapsed;
-                if (canRead && firstAllowedButton == null)
-                {
-                    firstAllowedButton = btn;
-                }
             }
 
-            if (session.HasPermission("MasterData", "read"))
-            {
-                NavigateToModule("MasterData", NavMasterData);
-            }
-            else if (firstAllowedButton != null)
-            {
-                NavigateToModule(firstAllowedButton.Tag?.ToString() ?? string.Empty, firstAllowedButton);
-            }
-            else
-            {
-                MessageBox.Show("لا توجد أي صلاحيات قراءة مخصصة لهذا الحساب. يرجى مراجعة مدير النظام.", "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
+            _ = NavigateToModuleAsync("HomeDashboard", NavHomeDashboard);
         }
 
-        private void NavButton_Click(object sender, RoutedEventArgs e)
+        private async void NavButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.Tag is string moduleCode)
             {
-                NavigateToModule(moduleCode, btn);
+                await NavigateToModuleAsync(moduleCode, btn);
             }
         }
 
-        private bool ConfirmLeaveCurrentView(string actionLabel)
+        private async Task<bool> ConfirmLeaveCurrentViewAsync(string actionLabel)
         {
-            if (MainContentHost.Content is TemplatesView tv && !tv.ConfirmDiscardUnsavedChanges(actionLabel))
-                return false;
-
-            if (MainContentHost.Content is ScoreEntryView se && !se.ConfirmDiscardUnsavedChanges(actionLabel))
-                return false;
+            if (MainContentHost.Content is IUnsavedChangesGuard guard && guard.HasUnsavedChanges)
+            {
+                return await guard.ConfirmSaveOrDiscardBeforeLeaveAsync(actionLabel);
+            }
 
             return true;
         }
 
-        private void MainWindow_Closing(object? sender, CancelEventArgs e)
+        private async void MainWindow_Closing(object? sender, CancelEventArgs e)
         {
-            if (!_bypassClosingPrompt && !ConfirmLeaveCurrentView("إغلاق البرنامج"))
+            if (_bypassClosingPrompt)
+                return;
+
+            if (_isClosingConfirmationInProgress)
             {
                 e.Cancel = true;
+                return;
+            }
+
+            if (MainContentHost.Content is IUnsavedChangesGuard guard && guard.HasUnsavedChanges)
+            {
+                e.Cancel = true;
+                _isClosingConfirmationInProgress = true;
+                try
+                {
+                    bool canProceed = await guard.ConfirmSaveOrDiscardBeforeLeaveAsync("إغلاق البرنامج");
+                    if (canProceed)
+                    {
+                        _bypassClosingPrompt = true;
+                        Close();
+                    }
+                }
+                finally
+                {
+                    _isClosingConfirmationInProgress = false;
+                }
             }
         }
 
-        private void NavigateToModule(string moduleCode, Button activeBtn)
+        public async void NavigateWithRequest(DashboardNavigationRequest request)
         {
-            if (MainContentHost.Content != null && !ConfirmLeaveCurrentView("الانتقال إلى شاشة أخرى"))
+            if (request == null || string.IsNullOrWhiteSpace(request.TargetModuleCode))
                 return;
 
-            foreach (var btn in _navButtons)
+            var session = AuthService.CurrentSession;
+            if (session == null) return;
+
+            bool allowed = request.TargetModuleCode switch
             {
-                btn.Background = Brushes.Transparent;
-                btn.Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225));
+                "HomeDashboard" => true,
+                "DatabaseBackup" => session.IsAdmin,
+                _ => session.HasPermission(request.TargetModuleCode, "read")
+            };
+
+            if (!allowed)
+            {
+                MessageBox.Show("عذراً، لا تملك صلاحية الوصول إلى هذه الشاشة. يرجى مراجعة مدير النظام.", "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
 
-            activeBtn.Background = new SolidColorBrush(Color.FromRgb(37, 99, 235));
-            activeBtn.Foreground = Brushes.White;
-
-            UpdatePermissionBadge(moduleCode);
-
-            switch (moduleCode)
+            var targetBtn = _navButtons.FirstOrDefault(b => b.Tag?.ToString() == request.TargetModuleCode);
+            if (targetBtn != null)
             {
-                case "MasterData":
-                    TxtActivePageTitle.Text = "صفحة الأساسيات (الهيكل التنظيمي، مجموعات المقيمين، تخصيص الدرجات، الموظفين)";
-                    MainContentHost.Content = new MasterDataView();
-                    break;
+                await NavigateToModuleAsync(request.TargetModuleCode, targetBtn, request);
+            }
+        }
 
-                case "IncentiveBasics":
-                    TxtActivePageTitle.Text = "أساسيات الحوافز وتخصيص الحد الأعلى والأدنى لكل فئة";
-                    MainContentHost.Content = new IncentiveBasicsView();
-                    break;
+        private async Task NavigateToModuleAsync(string moduleCode, Button activeBtn, DashboardNavigationRequest? navRequest = null)
+        {
+            if (_isNavigationInProgress)
+                return;
 
-                case "Templates":
-                    TxtActivePageTitle.Text = "إنشاء وتجهيز قوالب التقييم متعددة الأوراق (Excel)";
-                    MainContentHost.Content = new TemplatesView();
-                    break;
+            _isNavigationInProgress = true;
+            try
+            {
+                if (MainContentHost.Content != null && !await ConfirmLeaveCurrentViewAsync("الانتقال إلى صفحة أخرى"))
+                    return;
 
-                case "ScoreEntry":
-                    TxtActivePageTitle.Text = "إدخال التقييمات الشهرية للموظفين";
-                    MainContentHost.Content = new ScoreEntryView();
-                    break;
+                foreach (var btn in _navButtons)
+                {
+                    btn.Background = Brushes.Transparent;
+                    btn.Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225));
+                }
 
-                case "ScoreBalancing":
-                    TxtActivePageTitle.Text = "نسب الموازنة ومعالجة نسب التقييم غير المنطقية للمقيمين";
-                    MainContentHost.Content = new ScoreBalancingView();
-                    break;
+                activeBtn.Background = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+                activeBtn.Foreground = Brushes.White;
 
-                case "HistoryLog":
-                    TxtActivePageTitle.Text = "سجل التقييمات الشهرية والأرشيف التاريخي";
-                    MainContentHost.Content = new HistoryLogView();
-                    break;
+                UpdatePermissionBadge(moduleCode);
 
-                case "FinalReport":
-                    TxtActivePageTitle.Text = "التقرير الشهري النهائي وصرف الحوافز المحاسبية";
-                    MainContentHost.Content = new FinalReportView();
-                    break;
+                switch (moduleCode)
+                {
+                    case "HomeDashboard":
+                        TxtActivePageTitle.Text = "الصفحة الرئيسية — مركز المتابعة الشهري وإنجاز المقيمين";
+                        MainContentHost.Content = new HomeDashboardView();
+                        break;
 
-                case "UserManagement":
-                    TxtActivePageTitle.Text = "إدارة المستخدمين وصلاحيات النظام (RBAC)";
-                    MainContentHost.Content = new UserManagementView();
-                    break;
+                    case "MasterData":
+                        TxtActivePageTitle.Text = "صفحة الأساسيات (الهيكل التنظيمي، مجموعات المقيمين، تخصيص الدرجات، الموظفين)";
+                        MainContentHost.Content = new MasterDataView(navRequest);
+                        break;
 
-                case "DatabaseBackup":
-                    TxtActivePageTitle.Text = "إدارة النسخ الاحتياطي واستعادة قاعدة البيانات";
-                    MainContentHost.Content = new DatabaseBackupView();
-                    break;
+                    case "IncentiveBasics":
+                        TxtActivePageTitle.Text = "أساسيات الحوافز وتخصيص الحد الأعلى والأدنى لكل فئة";
+                        MainContentHost.Content = new IncentiveBasicsView(navRequest);
+                        break;
+
+                    case "Templates":
+                        TxtActivePageTitle.Text = "إنشاء وتجهيز قوالب التقييم متعددة الأوراق (Excel)";
+                        MainContentHost.Content = new TemplatesView(navRequest);
+                        break;
+
+                    case "ScoreEntry":
+                        TxtActivePageTitle.Text = "إدخال التقييمات الشهرية للموظفين";
+                        MainContentHost.Content = new ScoreEntryView(navRequest);
+                        break;
+
+                    case "ScoreBalancing":
+                        TxtActivePageTitle.Text = "نسب الموازنة ومعالجة نسب التقييم غير المنطقية للمقيمين";
+                        MainContentHost.Content = new ScoreBalancingView(navRequest);
+                        break;
+
+                    case "HistoryLog":
+                        TxtActivePageTitle.Text = "سجل التقييمات الشهرية والأرشيف التاريخي";
+                        MainContentHost.Content = new HistoryLogView();
+                        break;
+
+                    case "FinalReport":
+                        TxtActivePageTitle.Text = "التقرير الشهري النهائي وصرف الحوافز المحاسبية";
+                        MainContentHost.Content = new FinalReportView(navRequest);
+                        break;
+
+                    case "UserManagement":
+                        TxtActivePageTitle.Text = "إدارة المستخدمين وصلاحيات النظام (RBAC)";
+                        MainContentHost.Content = new UserManagementView();
+                        break;
+
+                    case "DatabaseBackup":
+                        TxtActivePageTitle.Text = "إدارة النسخ الاحتياطي واستعادة قاعدة البيانات";
+                        MainContentHost.Content = new DatabaseBackupView();
+                        break;
+                }
+            }
+            finally
+            {
+                _isNavigationInProgress = false;
             }
         }
 
@@ -199,6 +315,14 @@ namespace SchoolEvaluationERP
         {
             var session = AuthService.CurrentSession;
             if (session == null) return;
+
+            if (moduleCode == "HomeDashboard")
+            {
+                TxtPermissionsBadge.Text = session.IsAdmin
+                    ? "وضع العرض: لوحة الإدارة الشاملة ✔"
+                    : "وضع العرض: مستخدم عادي (لوحة مهامك الشهرية) ✔";
+                return;
+            }
 
             var allowed = new List<string>();
             if (session.HasPermission(moduleCode, "read")) allowed.Add("قراءة ✔");
@@ -219,9 +343,9 @@ namespace SchoolEvaluationERP
             dlg.ShowDialog();
         }
 
-        private void BtnLogout_Click(object sender, RoutedEventArgs e)
+        private async void BtnLogout_Click(object sender, RoutedEventArgs e)
         {
-            if (!ConfirmLeaveCurrentView("تسجيل الخروج"))
+            if (!await ConfirmLeaveCurrentViewAsync("تسجيل الخروج"))
                 return;
 
             _bypassClosingPrompt = true;
@@ -233,9 +357,3 @@ namespace SchoolEvaluationERP
         }
     }
 }
-
-
-
-
-
-

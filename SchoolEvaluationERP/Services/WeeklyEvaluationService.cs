@@ -975,55 +975,89 @@ namespace SchoolEvaluationERP.Services
                         new { RecordID = targetRecordId }, tx);
                 }
 
-                string insertScoreSql = @"
-                    INSERT INTO dbo.EvaluationScores
-                        (RecordID, SheetID, EmployeeID, CriteriaID, GivenScore, SnapshotEvaluatorWeight,
-                         SnapshotEvaluationName, SnapshotSystemName, SnapshotBranchName, SnapshotCategoryName,
-                         SnapshotJobTitle, SnapshotJobTypeName, SnapshotHasIncentive,
-                         SnapshotSheetName, SnapshotTargetCategoryName, SnapshotSheetSortOrder,
-                         SnapshotCriteriaTitle, SnapshotCriteriaMaxScore, SnapshotCriteriaOrder, RawEnteredCount)
-                    VALUES
-                        (@RecordID, @SheetID, @EmployeeID, @CriteriaID, @GivenScore, @SnapshotWeight,
-                         @SnapEvalName, @SnapSysName, @SnapBranch, @SnapCat,
-                         @SnapJob, @SnapJobType, @SnapHasInc,
-                         @SnapSheetName, @SnapTargetCat, @SnapSheetOrder,
-                         @SnapCritTitle, @SnapCritMax, @SnapCritOrder, @RawCnt)";
+                var scoresTable = new DataTable();
+                scoresTable.Columns.Add("RecordID", typeof(int));
+                scoresTable.Columns.Add("SheetID", typeof(int));
+                scoresTable.Columns.Add("EmployeeID", typeof(int));
+                scoresTable.Columns.Add("CriteriaID", typeof(int));
+                scoresTable.Columns.Add("GivenScore", typeof(decimal));
+                scoresTable.Columns.Add("SnapshotEvaluatorWeight", typeof(decimal));
+                scoresTable.Columns.Add("SnapshotEvaluationName", typeof(string));
+                scoresTable.Columns.Add("SnapshotSystemName", typeof(string));
+                scoresTable.Columns.Add("SnapshotBranchName", typeof(string));
+                scoresTable.Columns.Add("SnapshotCategoryName", typeof(string));
+                scoresTable.Columns.Add("SnapshotJobTitle", typeof(string));
+                scoresTable.Columns.Add("SnapshotJobTypeName", typeof(string));
+                scoresTable.Columns.Add("SnapshotHasIncentive", typeof(bool));
+                scoresTable.Columns.Add("SnapshotSheetName", typeof(string));
+                scoresTable.Columns.Add("SnapshotTargetCategoryName", typeof(string));
+                scoresTable.Columns.Add("SnapshotSheetSortOrder", typeof(int));
+                scoresTable.Columns.Add("SnapshotCriteriaTitle", typeof(string));
+                scoresTable.Columns.Add("SnapshotCriteriaMaxScore", typeof(decimal));
+                scoresTable.Columns.Add("SnapshotCriteriaOrder", typeof(int));
+                scoresTable.Columns.Add("RawEnteredCount", typeof(int));
+
+                var seenEmpCriteria = new HashSet<(int EmpId, int CritId)>();
 
                 foreach (var sheet in workspace.Sheets)
                 {
                     foreach (var emp in sheet.EmployeeRows)
                     {
+                        string snapCat = string.IsNullOrWhiteSpace(emp.CategoryName)
+                            ? sheet.TargetCategoryName
+                            : emp.CategoryName;
+
                         for (int c = 0; c < emp.CriteriaCount; c++)
                         {
+                            int critId = emp.GetCriteriaIdAt(c);
+                            if (!seenEmpCriteria.Add((emp.EmployeeID, critId)))
+                                continue;
+
                             var critCol = sheet.CriteriaColumns[c];
                             decimal? effectiveScore = emp.GetEffectiveCriteriaScoreForSave(c);
                             int? rawCount = workspace.IsCountBasedEvaluation ? emp.GetNullableScoreAt(c) : (int?)null;
 
-                            await conn.ExecuteAsync(insertScoreSql, new
-                            {
-                                RecordID = targetRecordId,
-                                sheet.SheetID,
-                                emp.EmployeeID,
-                                CriteriaID = emp.GetCriteriaIdAt(c),
-                                GivenScore = effectiveScore,
-                                SnapshotWeight = emp.EvaluatorWeight,
-                                SnapEvalName = emp.EvaluationName,
-                                SnapSysName = emp.SystemName,
-                                SnapBranch = emp.BranchName,
-                                SnapCat = string.IsNullOrWhiteSpace(emp.CategoryName) ? sheet.TargetCategoryName : emp.CategoryName,
-                                SnapJob = emp.JobTitle,
-                                SnapJobType = emp.JobTypeName,
-                                SnapHasInc = emp.HasIncentive,
-                                SnapSheetName = sheet.SheetName,
-                                SnapTargetCat = sheet.TargetCategoryName,
-                                SnapSheetOrder = sheet.SortOrder,
-                                SnapCritTitle = critCol.CriteriaTitle,
-                                SnapCritMax = critCol.MaxScore,
-                                SnapCritOrder = c + 1,
-                                RawCnt = rawCount
-                            }, tx);
+                            var row = scoresTable.NewRow();
+                            row["RecordID"] = targetRecordId;
+                            row["SheetID"] = sheet.SheetID;
+                            row["EmployeeID"] = emp.EmployeeID;
+                            row["CriteriaID"] = critId;
+                            row["GivenScore"] = effectiveScore.HasValue ? effectiveScore.Value : DBNull.Value;
+                            row["SnapshotEvaluatorWeight"] = emp.EvaluatorWeight;
+                            row["SnapshotEvaluationName"] = (object?)emp.EvaluationName ?? DBNull.Value;
+                            row["SnapshotSystemName"] = (object?)emp.SystemName ?? DBNull.Value;
+                            row["SnapshotBranchName"] = (object?)emp.BranchName ?? DBNull.Value;
+                            row["SnapshotCategoryName"] = (object?)snapCat ?? DBNull.Value;
+                            row["SnapshotJobTitle"] = (object?)emp.JobTitle ?? DBNull.Value;
+                            row["SnapshotJobTypeName"] = (object?)emp.JobTypeName ?? DBNull.Value;
+                            row["SnapshotHasIncentive"] = emp.HasIncentive;
+                            row["SnapshotSheetName"] = (object?)sheet.SheetName ?? DBNull.Value;
+                            row["SnapshotTargetCategoryName"] = (object?)sheet.TargetCategoryName ?? DBNull.Value;
+                            row["SnapshotSheetSortOrder"] = sheet.SortOrder;
+                            row["SnapshotCriteriaTitle"] = (object?)critCol.CriteriaTitle ?? DBNull.Value;
+                            row["SnapshotCriteriaMaxScore"] = critCol.MaxScore;
+                            row["SnapshotCriteriaOrder"] = c + 1;
+                            row["RawEnteredCount"] = rawCount.HasValue ? rawCount.Value : DBNull.Value;
+                            scoresTable.Rows.Add(row);
                         }
                     }
+                }
+
+                if (scoresTable.Rows.Count > 0)
+                {
+                    using var bulkScores = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.KeepNulls, tx)
+                    {
+                        DestinationTableName = "dbo.EvaluationScores",
+                        BatchSize = 2000,
+                        BulkCopyTimeout = 120
+                    };
+
+                    foreach (DataColumn col in scoresTable.Columns)
+                    {
+                        bulkScores.ColumnMappings.Add(col.ColumnName, col.ColumnName);
+                    }
+
+                    await bulkScores.WriteToServerAsync(scoresTable);
                 }
 
                 if (!isNew)

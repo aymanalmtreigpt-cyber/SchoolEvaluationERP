@@ -40,6 +40,12 @@
                     <StackPanel Margin="0,10,0,8">
                         <TextBlock Text="القوائم الرئيسية للنظام" Foreground="#64748B" FontSize="11.5" FontWeight="Bold" Margin="18,0,0,6"/>
 
+                        <Button x:Name="NavHomeDashboard" Content="🏠  الصفحة الرئيسية"
+                                Style="{StaticResource SidebarNavButton}" Tag="HomeDashboard"
+                                Click="NavButton_Click"/>
+
+                        <Separator Background="#1E293B" Margin="14,4,14,6"/>
+
                         <Button x:Name="NavMasterData" Content="🗂️  1. صفحة الأساسيات"
                                 Style="{StaticResource SidebarNavButton}" Tag="MasterData"
                                 Click="NavButton_Click"/>
@@ -148,6 +154,40 @@
             </Border>
 
             <ContentControl Grid.Row="1" x:Name="MainContentHost" Margin="10"/>
+
+            <!-- طبقة التحميل الدائرية الموحدة لجميع عمليات استيراد/استخراج Excel والنسخ الاحتياطي والاستعادة -->
+            <Border Grid.Row="1" x:Name="GlobalBusyOverlay"
+                    Background="#CCFFFFFF"
+                    Visibility="Collapsed"
+                    Panel.ZIndex="999">
+                <Border Background="#FFFFFF" BorderBrush="#93C5FD" BorderThickness="1.5" CornerRadius="14"
+                        Padding="28,22" HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="340">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.16" Color="#0F172A"/>
+                    </Border.Effect>
+                    <StackPanel HorizontalAlignment="Center">
+                        <Grid Width="54" Height="54" HorizontalAlignment="Center" Margin="0,0,0,14">
+                            <Ellipse Width="54" Height="54" Stroke="#E2E8F0" StrokeThickness="5"/>
+                            <Path Width="54" Height="54"
+                                  Stroke="#2563EB" StrokeThickness="5"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Data="M 27,2.5 A 24.5,24.5 0 0 1 48.22,39.25">
+                                <Path.RenderTransform>
+                                    <RotateTransform x:Name="GlobalSpinnerRotate" Angle="0" CenterX="27" CenterY="27"/>
+                                </Path.RenderTransform>
+                            </Path>
+                        </Grid>
+                        <TextBlock x:Name="TxtGlobalBusyTitle"
+                                   Text="جاري تنفيذ العملية..."
+                                   FontSize="15" FontWeight="Bold" Foreground="#1E3A8A"
+                                   HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+                        <TextBlock x:Name="TxtGlobalBusySubtitle"
+                                   Text="يرجى الانتظار قليلاً حتى تكتمل المعالجة."
+                                   FontSize="12" Foreground="#64748B" Margin="0,6,0,0"
+                                   HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+                    </StackPanel>
+                </Border>
+            </Border>
         </Grid>
     </Grid>
 </Window>

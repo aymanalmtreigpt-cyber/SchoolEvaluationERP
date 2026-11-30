@@ -5,203 +5,539 @@
              FontFamily="Segoe UI">
 
     <Grid Margin="4">
-        <Border Style="{StaticResource CardStyle}" Padding="14">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*" MinHeight="190"/>
-                </Grid.RowDefinitions>
+        <TabControl x:Name="MainFinalReportTabs" SelectionChanged="MainFinalReportTabs_SelectionChanged">
 
-                <!-- 0: العنوان في سطر مستقل وأزرار التصدير تحته في WrapPanel بعرض البطاقة الكامل -->
-                <StackPanel Grid.Row="0" Margin="0,0,0,8">
-                    <TextBlock Text="التقرير الشهري النهائي واحتساب الحوافز وتوليد القيد المحاسبي"
-                               FontSize="16.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
-                    <TextBlock Text="يحتسب النظام معدل التقييم الشهري للموظفين المستمرين بناءً على متوسط درجات كل مجموعة مقيمين وفق وزنها المعتمد للفئة (100 درجة)، مع تطبيق الحد الأعلى والحد الأدنى للحافز المحددين لكل فئة في صفحة (أساسيات الحوافز)."
-                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,6"/>
+            <!-- ========================================================================= -->
+            <!-- التبويب الرئيسي الأول: التقرير الشهري وصرف الحوافز (الشاشة الشهرية كاملة) -->
+            <!-- ========================================================================= -->
+            <TabItem x:Name="TabMonthlyReport" Header="  📅 1. التقرير الشهري وصرف الحوافز  " Padding="16,7" FontWeight="Bold" FontSize="13.5">
+                <Border Style="{StaticResource CardStyle}" Padding="14" Margin="0,6,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*" MinHeight="190"/>
+                        </Grid.RowDefinitions>
 
-                    <WrapPanel Orientation="Horizontal">
-                        <Button x:Name="BtnCalculateReport" Content="🔄 احتساب وتحديث التقرير"
-                                Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
-                                Click="BtnCalculateReport_Click"/>
+                        <!-- 0: العنوان وأزرار التقرير الشهري -->
+                        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock Text="التقرير الشهري النهائي واحتساب الحوافز وتوليد القيد المحاسبي"
+                                       FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                            <TextBlock Text="يحتسب النظام معدل التقييم الشهري للموظفين المستمرين بناءً على متوسط درجات كل مجموعة مقيمين وفق وزنها المعتمد للفئة (100 درجة)، مع تطبيق الحد الأعلى والحد الأدنى للحافز المحددين لكل فئة في صفحة (أساسيات الحوافز)."
+                                       FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,6"/>
 
-                        <Button x:Name="BtnExportExcel" Content="📗 تصدير القيد والتقرير (Excel)"
-                                Style="{StaticResource PrimaryButton}" Height="35" Padding="16,0" Margin="0,0,8,4"
-                                Click="BtnExportExcel_Click"/>
+                            <WrapPanel Orientation="Horizontal">
+                                <Button x:Name="BtnCalculateReport" Content="🔄 احتساب وتحديث التقرير"
+                                        Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
+                                        Click="BtnCalculateReport_Click"/>
 
-                        <Button x:Name="BtnExportPdf" Content="🖨 طباعة الكشف الرسمي A4 (PDF)"
-                                Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
-                                Click="BtnExportPdf_Click"/>
+                                <Button x:Name="BtnExportExcel" Content="📗 تصدير القيد والتقرير (Excel)"
+                                        Style="{StaticResource PrimaryButton}" Height="35" Padding="16,0" Margin="0,0,8,4"
+                                        Click="BtnExportExcel_Click"/>
 
-                        <Button x:Name="BtnRebuildMonthConfig" Content="🛠 استرجاع أساسيات الشهر من التقييمات"
-                                Style="{StaticResource SecondaryButton}" Height="35" Padding="12,0" Margin="0,0,8,4"
-                                Background="#FEF3C7" BorderBrush="#F59E0B" Foreground="#92400E" FontWeight="Bold"
-                                ToolTip="استرجاع أوزان الفئات وإسناد الموظفين لهذا الشهر بدقة من اللقطات المحفوظة في تقييماته (لإنقاذ الشهور السابقة 7 و 8 و 9)"
-                                Click="BtnRebuildMonthConfig_Click"/>
+                                <Button x:Name="BtnExportPdf" Content="🖨 طباعة الكشف الرسمي A4 (PDF)"
+                                        Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
+                                        Click="BtnExportPdf_Click"/>
 
-                        <Button x:Name="BtnLockMonth" Content="🔒 اعتماد وإغلاق الشهر نهائياً"
-                                Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
-                                Background="#ECFDF5" BorderBrush="#10B981" Foreground="#065F46" FontWeight="Bold"
-                                ToolTip="تجميد القيد المحاسبي والأرقام وحماية هذا الشهر من أي تعديل مستقبلي"
-                                Click="BtnLockMonth_Click"/>
+                                <Button x:Name="BtnRebuildMonthConfig" Content="🛠 استرجاع أساسيات الشهر من التقييمات"
+                                        Style="{StaticResource SecondaryButton}" Height="35" Padding="12,0" Margin="0,0,8,4"
+                                        Background="#FEF3C7" BorderBrush="#F59E0B" Foreground="#92400E" FontWeight="Bold"
+                                        Visibility="Collapsed"
+                                        ToolTip="استرجاع أوزان الفئات وإسناد الموظفين لهذا الشهر بدقة من اللقطات المحفوظة في تقييماته (لإنقاذ الشهور السابقة 7 و 8 و 9)"
+                                        Click="BtnRebuildMonthConfig_Click"/>
 
-                        <Button x:Name="BtnUnlockMonth" Content="🔓 فك إغلاق الشهر (مدير النظام)"
-                                Style="{StaticResource DangerButton}" Height="35" Padding="14,0" Margin="0,0,0,4"
-                                Visibility="Collapsed"
-                                Click="BtnUnlockMonth_Click"/>
-                    </WrapPanel>
+                                <Button x:Name="BtnLockMonth" Content="🔒 اعتماد وإغلاق الشهر نهائياً"
+                                        Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
+                                        Background="#ECFDF5" BorderBrush="#10B981" Foreground="#065F46" FontWeight="Bold"
+                                        Visibility="Collapsed"
+                                        ToolTip="تجميد القيد المحاسبي والأرقام وحماية هذا الشهر من أي تعديل مستقبلي (متاح لمدير النظام فقط)"
+                                        Click="BtnLockMonth_Click"/>
 
-                    <Border x:Name="BadgeReportPeriodStatus" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,4,0,0">
-                        <TextBlock x:Name="TxtReportPeriodStatus" Text="جاري قراءة حالة الفترة الشهرية..." FontSize="12" FontWeight="Bold" Foreground="#1E40AF" TextWrapping="Wrap"/>
-                    </Border>
-                </StackPanel>
+                                <Button x:Name="BtnUnlockMonth" Content="🔓 فك إغلاق الشهر (مدير النظام)"
+                                        Style="{StaticResource DangerButton}" Height="35" Padding="14,0" Margin="0,0,0,4"
+                                        Visibility="Collapsed"
+                                        Click="BtnUnlockMonth_Click"/>
+                            </WrapPanel>
 
-                <!-- 1: إعدادات الفترة والفلاتر وإعدادات القيد المحاسبي -->
-                <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,8">
-                    <StackPanel>
-                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,4">
-                            <StackPanel Width="105" Margin="0,2,8,4">
-                                <TextBlock Text="السنة:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbYear" Style="{StaticResource ModernComboBox}" Height="34"
-                                          SelectionChanged="Filter_SelectionChanged"/>
+                            <Border x:Name="BadgeReportPeriodStatus" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,4,0,0">
+                                <TextBlock x:Name="TxtReportPeriodStatus" Text="جاري قراءة حالة الفترة الشهرية..." FontSize="12" FontWeight="Bold" Foreground="#1E40AF" TextWrapping="Wrap"/>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- 1: إعدادات الفترة والفلاتر وإعدادات القيد المحاسبي -->
+                        <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,4">
+                                    <StackPanel Width="105" Margin="0,2,8,4">
+                                        <TextBlock Text="السنة:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="CmbYear" Style="{StaticResource ModernComboBox}" Height="34"
+                                                  SelectionChanged="Period_SelectionChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Width="140" Margin="0,2,8,4">
+                                        <TextBlock Text="الشهر:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="CmbMonth" Style="{StaticResource ModernComboBox}" Height="34"
+                                                  DisplayMemberPath="DisplayText" SelectedValuePath="MonthNumber"
+                                                  SelectionChanged="Period_SelectionChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Width="140" Margin="0,2,8,4">
+                                        <TextBlock Text="فلترة بالفرع:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="CmbBranch" Style="{StaticResource ModernComboBox}" Height="34"
+                                                  DisplayMemberPath="DisplayText" SelectedValuePath="Value"
+                                                  SelectionChanged="Filter_SelectionChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Width="150" Margin="0,2,8,4">
+                                        <TextBlock Text="فلترة بالفئة:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="CmbCategory" Style="{StaticResource ModernComboBox}" Height="34"
+                                                  DisplayMemberPath="DisplayText" SelectedValuePath="Value"
+                                                  SelectionChanged="Filter_SelectionChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Width="220" Margin="0,2,0,4">
+                                        <TextBlock Text="🔍 بحث باسم الموظف:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <TextBox x:Name="TxtSearchEmployee" Style="{StaticResource ModernTextBox}" Height="34"
+                                                 ToolTip="ابحث بالاسم التقييمي أو الاسم في النظام..."
+                                                 TextChanged="TxtSearchEmployee_TextChanged"/>
+                                    </StackPanel>
+                                </WrapPanel>
+
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                                    <StackPanel Width="320" Margin="0,2,14,4">
+                                        <TextBlock Text="اسم الحساب المدين (في القيد المحاسبي):" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                                        <TextBox x:Name="TxtDebitAccount" Style="{StaticResource ModernTextBox}" Height="34"
+                                                 TextChanged="TxtDebitAccount_TextChanged"/>
+                                    </StackPanel>
+
+                                    <CheckBox x:Name="ChkRoundTo50" Content="التقريب لأقرب 50 ريالاً"
+                                              IsChecked="True" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,16,10"
+                                              Checked="ChkRoundTo50_Changed" Unchecked="ChkRoundTo50_Changed"/>
+
+                                    <CheckBox x:Name="ChkOnlyDeserving" Content="إظهار المستحقين للحافز فقط (&gt; 80%)"
+                                              IsChecked="False" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,16,10"
+                                              ToolTip="عرض الموظفين المشمولين بالحافز الذين حققوا معدل تقييم أعلى من 80% (81% فأعلى) فقط"
+                                              Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
+
+                                    <CheckBox x:Name="ChkOnlyIncomplete" Content="إظهار الموظفين غير المكتملين فقط ⚠"
+                                              IsChecked="False" FontWeight="SemiBold" Foreground="#B45309" VerticalAlignment="Bottom" Margin="0,0,0,10"
+                                              ToolTip="عرض الموظفين الذين حالتهم (غير مكتمل ⚠) وينقصهم تقييم مقيم واحد أو أكثر"
+                                              Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
+                                </WrapPanel>
                             </StackPanel>
+                        </Border>
 
-                            <StackPanel Width="140" Margin="0,2,8,4">
-                                <TextBlock Text="الشهر:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbMonth" Style="{StaticResource ModernComboBox}" Height="34"
-                                          DisplayMemberPath="DisplayText" SelectedValuePath="MonthNumber"
-                                          SelectionChanged="Filter_SelectionChanged"/>
-                            </StackPanel>
+                        <!-- 2: بطاقات الملخص المالي السريع (KPIs) -->
+                        <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
+                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="14,7" Margin="0,0,8,4" MinWidth="175">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="إجمالي الموظفين المشمولين" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtKpiTotalEmployees" Text="0 موظف" FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
 
-                            <StackPanel Width="140" Margin="0,2,8,4">
-                                <TextBlock Text="فلترة بالفرع:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbBranch" Style="{StaticResource ModernComboBox}" Height="34"
-                                          DisplayMemberPath="DisplayText" SelectedValuePath="Value"
-                                          SelectionChanged="Filter_SelectionChanged"/>
-                            </StackPanel>
+                            <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="14,7" Margin="0,0,8,4" MinWidth="175">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="عدد المستحقين للحافز (81% فأعلى)" FontSize="11.5" Foreground="#047857" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtKpiDeservingCount" Text="0 مستحق" FontSize="16" FontWeight="Bold" Foreground="#047857" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
 
-                            <StackPanel Width="150" Margin="0,2,8,4">
-                                <TextBlock Text="فلترة بالفئة:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbCategory" Style="{StaticResource ModernComboBox}" Height="34"
-                                          DisplayMemberPath="DisplayText" SelectedValuePath="Value"
-                                          SelectionChanged="Filter_SelectionChanged"/>
-                            </StackPanel>
+                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="14,7" Margin="0,0,8,4" MinWidth="175">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="متوسط الأداء الشهري العام" FontSize="11.5" Foreground="#1E40AF" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtKpiAverageScore" Text="0 %" FontSize="16" FontWeight="Bold" Foreground="#1E40AF" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
 
-                            <StackPanel Width="220" Margin="0,2,0,4">
-                                <TextBlock Text="🔍 بحث باسم الموظف:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
-                                <TextBox x:Name="TxtSearchEmployee" Style="{StaticResource ModernTextBox}" Height="34"
-                                         ToolTip="ابحث بالاسم التقييمي أو الاسم في النظام..."
-                                         TextChanged="TxtSearchEmployee_TextChanged"/>
-                            </StackPanel>
+                            <Border Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="8" Padding="14,7" Margin="0,0,0,4" MinWidth="200">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <TextBlock Text="إجمالي الحوافز الشهرية المعتمدة للصرف" FontSize="11.5" Foreground="#92400E" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtKpiTotalPayout" Text="0 ريال" FontSize="16.5" FontWeight="Bold" Foreground="#B45309" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
                         </WrapPanel>
 
-                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom">
-                            <StackPanel Width="320" Margin="0,2,14,4">
-                                <TextBlock Text="اسم الحساب المدين (في القيد المحاسبي):" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
-                                <TextBox x:Name="TxtDebitAccount" Style="{StaticResource ModernTextBox}" Height="34"/>
-                            </StackPanel>
+                        <!-- 3: تبويبان للقيد المحاسبي وتفصيل درجات الشهر -->
+                        <TabControl Grid.Row="3">
+                            <TabItem Header="  💰 1. القيد المحاسبي النهائي للحوافز (نموذج المدرسة)  " Padding="14,6" FontWeight="Bold">
+                                <DataGrid x:Name="GridAccountingJournal" Margin="0,6,0,0"
+                                          IsReadOnly="True"
+                                          SelectionMode="Extended"
+                                          SelectionUnit="FullRow"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="م" Binding="{Binding RowNumber}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="50" MinWidth="45"/>
+                                        <DataGridTextColumn Header="مكان حساب الموظف" Binding="{Binding BranchName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="125" MinWidth="105"/>
+                                        <DataGridTextColumn Header="الحساب المدين" Binding="{Binding DebitAccount}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="230" MinWidth="200"/>
+                                        <DataGridTextColumn Header="المبلغ" Binding="{Binding FinalAmountDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="95" MinWidth="85"/>
+                                        <DataGridTextColumn Header="الحساب الدائن (الاسم في النظام)" Binding="{Binding CreditAccountSystemName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="240" MinWidth="210"/>
+                                        <DataGridTextColumn Header="البيان" Binding="{Binding StatementText}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="*" MinWidth="320"/>
+                                        <DataGridTextColumn Header="التاريخ" Binding="{Binding EntryDateFormatted}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="105" MinWidth="95"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
 
-                            <CheckBox x:Name="ChkRoundTo50" Content="التقريب لأقرب 50 ريالاً"
-                                      IsChecked="True" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,16,10"
-                                      Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
-
-                            <CheckBox x:Name="ChkOnlyDeserving" Content="إظهار المستحقين للحافز فقط (&gt; 80%)"
-                                      IsChecked="False" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,16,10"
-                                      ToolTip="عرض الموظفين المشمولين بالحافز الذين حققوا معدل تقييم أعلى من 80% (81% فأعلى) فقط"
-                                      Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
-
-                            <CheckBox x:Name="ChkOnlyIncomplete" Content="إظهار الموظفين غير المكتملين فقط ⚠"
-                                      IsChecked="False" FontWeight="SemiBold" Foreground="#B45309" VerticalAlignment="Bottom" Margin="0,0,0,10"
-                                      ToolTip="عرض الموظفين الذين حالتهم (غير مكتمل ⚠) وينقصهم تقييم مقيم واحد أو أكثر"
-                                      Checked="ChkOption_Changed" Unchecked="ChkOption_Changed"/>
-                        </WrapPanel>
-                    </StackPanel>
+                            <TabItem Header="  📊 2. تفصيل درجات المقيمين والأداء الشهري والنسب  " Padding="14,6" FontWeight="Bold">
+                                <DataGrid x:Name="GridDetailedBreakdown" Margin="0,6,0,0"
+                                          IsReadOnly="True"
+                                          SelectionMode="Extended"
+                                          SelectionUnit="FullRow"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          VerticalScrollBarVisibility="Auto">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="م" Binding="{Binding RowNumber}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="50" MinWidth="45"/>
+                                        <DataGridTextColumn Header="الاسم التقييمي للموظف" Binding="{Binding EvaluationName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="185" MinWidth="165"/>
+                                        <DataGridTextColumn Header="الفرع" Binding="{Binding BranchName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="90" MinWidth="80"/>
+                                        <DataGridTextColumn Header="الفئة" Binding="{Binding CategoryName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="110" MinWidth="95"/>
+                                        <DataGridTextColumn Header="الوظيفة ونوعها" Binding="{Binding FullJobDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="145" MinWidth="130"/>
+                                        <DataGridTextColumn Header="حالة الحافز" Binding="{Binding HasIncentiveDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="115" MinWidth="105"/>
+                                        <DataGridTextColumn Header="حالة الاكتمال" Binding="{Binding CompletionStatusDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="100" MinWidth="90"/>
+                                        <DataGridTextColumn Header="تفصيل مجموعات المقيمين والأوزان" Binding="{Binding EvaluatorsBreakdownSummary}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="*" MinWidth="360"/>
+                                        <DataGridTextColumn Header="معدل الأداء" Binding="{Binding MonthlyAverageDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="90" MinWidth="85"/>
+                                        <DataGridTextColumn Header="نسبة الحافز" Binding="{Binding IncentivePercentDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="90" MinWidth="85"/>
+                                        <DataGridTextColumn Header="مبلغ الحافز" Binding="{Binding FinalAmountDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="95" MinWidth="85"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </TabItem>
+                        </TabControl>
+                    </Grid>
                 </Border>
+            </TabItem>
 
-                <!-- 2: بطاقات الملخص الإحصائي والمالي السريع -->
-                <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
-                    <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,8,6" MinWidth="165">
-                        <StackPanel>
-                            <TextBlock Text="إجمالي الموظفين المشمولين" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}"/>
-                            <TextBlock x:Name="TxtKpiTotalEmployees" Text="0 موظف" FontSize="16.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,2,0,0"/>
+            <!-- ========================================================================= -->
+            <!-- التبويب الرئيسي الثاني: التقييم السنوي ومتوسط الأداء وتطور الموظفين      -->
+            <!-- ========================================================================= -->
+            <TabItem x:Name="TabAnnualReport" Header="  📊 2. التقييم السنوي ومتوسط الأداء  " Padding="16,7" FontWeight="Bold" FontSize="13.5">
+                <Border Style="{StaticResource CardStyle}" Padding="14" Margin="0,6,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*" MinHeight="220"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- 0: العنوان وأزرار التقرير السنوي -->
+                        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="التقييم السنوي ومتوسط أداء الموظفين عبر الأشهر"
+                                               FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="يحسب متوسط درجات كل موظف لدى كل مجموعة/مقيم على عدد الأشهر المقيّم فيها فعلياً، والمتوسط السنوي الموزون بدقة مع احترام الأشهر المغلقة واستبعاد الأشهر الجارية غير المكتملة. انقر مرتين على أي موظف لعرض تطوره الشهري وطباعة شهادته."
+                                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                </StackPanel>
+
+                                <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                    <Button x:Name="BtnCalculateAnnualReport" Content="🔄 احتساب التقرير السنوي"
+                                            Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,8,4"
+                                            Click="BtnCalculateAnnualReport_Click"/>
+
+                                    <Button x:Name="BtnExportAnnualExcel" Content="📗 إنشاء ملف (Excel)"
+                                            Style="{StaticResource PrimaryButton}" Height="35" Padding="16,0" Margin="0,0,8,4"
+                                            ToolTip="ينشئ ملف إكسل منسق من 3 أوراق: (1) الأداء السنوي ومجموعات المقيمين، (2) الأداء السنوي وأسماء المقيمين، (3) تفاصيل تطور الشهور"
+                                            Click="BtnExportAnnualExcel_Click"/>
+
+                                    <Button x:Name="BtnExportAnnualPdf" Content="🖨 طباعة التقرير (PDF)"
+                                            Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" Margin="0,0,0,4"
+                                            Click="BtnExportAnnualPdf_Click"/>
+                                </WrapPanel>
+                            </Grid>
+
+                            <Border x:Name="BadgeAnnualPeriodInfo" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="0,3,0,0">
+                                <TextBlock x:Name="TxtAnnualPeriodInfo"
+                                           Text="اختر نطاق الأشهر لعرض متوسط الأداء السنوي..."
+                                           FontSize="12" FontWeight="Bold" Foreground="#1E40AF" TextWrapping="Wrap"/>
+                            </Border>
                         </StackPanel>
-                    </Border>
 
-                    <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,8,6" MinWidth="185">
-                        <StackPanel>
-                            <TextBlock Text="عدد المستحقين للحافز (81% فأعلى)" FontSize="11.5" Foreground="#047857"/>
-                            <TextBlock x:Name="TxtKpiDeservingCount" Text="0 مستحق" FontSize="16.5" FontWeight="Bold" Foreground="#047857" Margin="0,2,0,0"/>
-                        </StackPanel>
-                    </Border>
+                        <!-- 1: شريط الفلاتر والتحكم بالتقرير السنوي -->
+                        <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <!-- السطر الأول: نطاق الفترة (من / إلى) + الفرع + الفئة + البحث -->
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,6">
+                                    <StackPanel Width="118" Margin="0,2,6,4">
+                                        <TextBlock Text="من شهر:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <ComboBox x:Name="CmbAnnualFromMonth" Style="{StaticResource ModernComboBox}" Height="33"
+                                                  DisplayMemberPath="DisplayText" SelectedValuePath="MonthNumber"
+                                                  SelectionChanged="AnnualPeriod_SelectionChanged"/>
+                                    </StackPanel>
 
-                    <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,8,6" MinWidth="165">
-                        <StackPanel>
-                            <TextBlock Text="متوسط الأداء الشهري العام" FontSize="11.5" Foreground="#1E40AF"/>
-                            <TextBlock x:Name="TxtKpiAverageScore" Text="0 %" FontSize="16.5" FontWeight="Bold" Foreground="#1E40AF" Margin="0,2,0,0"/>
-                        </StackPanel>
-                    </Border>
+                                    <StackPanel Width="88" Margin="0,2,10,4">
+                                        <TextBlock Text="سنة البداية:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <ComboBox x:Name="CmbAnnualFromYear" Style="{StaticResource ModernComboBox}" Height="33"
+                                                  SelectionChanged="AnnualPeriod_SelectionChanged"/>
+                                    </StackPanel>
 
-                    <Border Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="8" Padding="14,6" Margin="0,0,0,6" MinWidth="220">
-                        <StackPanel>
-                            <TextBlock Text="إجمالي الحوافز الشهرية المعتمدة للصرف" FontSize="11.5" Foreground="#92400E"/>
-                            <TextBlock x:Name="TxtKpiTotalPayout" Text="0 ريال" FontSize="16.5" FontWeight="Bold" Foreground="#92400E" Margin="0,2,0,0"/>
-                        </StackPanel>
-                    </Border>
-                </WrapPanel>
+                                    <StackPanel Width="118" Margin="0,2,6,4">
+                                        <TextBlock Text="إلى شهر:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <ComboBox x:Name="CmbAnnualToMonth" Style="{StaticResource ModernComboBox}" Height="33"
+                                                  DisplayMemberPath="DisplayText" SelectedValuePath="MonthNumber"
+                                                  SelectionChanged="AnnualPeriod_SelectionChanged"/>
+                                    </StackPanel>
 
-                <!-- 3: التبويبان (القيد المحاسبي النهائي + تفصيل درجات المقيمين) -->
-                <TabControl Grid.Row="3" Background="Transparent" BorderThickness="0" FontSize="13.5">
+                                    <StackPanel Width="88" Margin="0,2,16,4">
+                                        <TextBlock Text="سنة النهاية:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <ComboBox x:Name="CmbAnnualToYear" Style="{StaticResource ModernComboBox}" Height="33"
+                                                  SelectionChanged="AnnualPeriod_SelectionChanged"/>
+                                    </StackPanel>
 
-                    <!-- التبويب الأول: القيد المحاسبي المطابق لنموذج المدرسة -->
-                    <TabItem Header="  💰 1. القيد المحاسبي النهائي للحوافز (نموذج المدرسة)  " Padding="14,6" FontWeight="Bold">
-                        <DataGrid x:Name="GridAccountingJournal" Margin="0,6,0,0"
+                                    <StackPanel Width="130" Margin="0,2,8,4">
+                                        <TextBlock Text="الفرع:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <ComboBox x:Name="CmbAnnualBranch" Style="{StaticResource ModernComboBox}" Height="33"
+                                                  DisplayMemberPath="DisplayText" SelectedValuePath="Value"
+                                                  SelectionChanged="AnnualLocalFilter_Changed"/>
+                                    </StackPanel>
+
+                                    <StackPanel Width="170" Margin="0,2,8,4">
+                                        <TextBlock Text="الفئة:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <Grid Height="33">
+                                            <ToggleButton x:Name="BtnAnnualCategoryDropDown"
+                                                          Height="33"
+                                                          Tag="جميع الفئات"
+                                                          Cursor="Hand"
+                                                          Background="#F8FAFC"
+                                                          BorderBrush="#CBD5E1"
+                                                          BorderThickness="1"
+                                                          HorizontalContentAlignment="Stretch"
+                                                          VerticalContentAlignment="Center">
+                                                <ToggleButton.Style>
+                                                    <Style TargetType="ToggleButton">
+                                                        <Setter Property="Template">
+                                                            <Setter.Value>
+                                                                <ControlTemplate TargetType="ToggleButton">
+                                                                    <Border x:Name="dropBorder"
+                                                                            Background="{TemplateBinding Background}"
+                                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                                                            CornerRadius="5"
+                                                                            Padding="9,0">
+                                                                        <Grid>
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*"/>
+                                                                                <ColumnDefinition Width="Auto"/>
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock Grid.Column="0"
+                                                                                       Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"
+                                                                                       FontSize="12.5"
+                                                                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                                                                       VerticalAlignment="Center"
+                                                                                       TextTrimming="CharacterEllipsis"/>
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="▾"
+                                                                                       FontSize="12"
+                                                                                       Foreground="#475569"
+                                                                                       VerticalAlignment="Center"
+                                                                                       Margin="6,0,0,0"/>
+                                                                        </Grid>
+                                                                    </Border>
+                                                                    <ControlTemplate.Triggers>
+                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                            <Setter TargetName="dropBorder" Property="BorderBrush" Value="#94A3B8"/>
+                                                                            <Setter TargetName="dropBorder" Property="Background" Value="#FFFFFF"/>
+                                                                        </Trigger>
+                                                                        <Trigger Property="IsChecked" Value="True">
+                                                                            <Setter TargetName="dropBorder" Property="BorderBrush" Value="#2563EB"/>
+                                                                            <Setter TargetName="dropBorder" Property="Background" Value="#FFFFFF"/>
+                                                                        </Trigger>
+                                                                        <DataTrigger Binding="{Binding IsOpen, ElementName=PopupAnnualCategories}" Value="True">
+                                                                            <Setter Property="IsHitTestVisible" Value="False"/>
+                                                                        </DataTrigger>
+                                                                    </ControlTemplate.Triggers>
+                                                                </ControlTemplate>
+                                                            </Setter.Value>
+                                                        </Setter>
+                                                    </Style>
+                                                </ToggleButton.Style>
+                                            </ToggleButton>
+
+                                            <Popup x:Name="PopupAnnualCategories"
+                                                   PlacementTarget="{Binding ElementName=BtnAnnualCategoryDropDown}"
+                                                   Placement="Bottom"
+                                                   IsOpen="{Binding IsChecked, ElementName=BtnAnnualCategoryDropDown, Mode=TwoWay}"
+                                                   StaysOpen="False"
+                                                   AllowsTransparency="True"
+                                                   PopupAnimation="Fade">
+                                                <Border Background="#FFFFFF"
+                                                        BorderBrush="#94A3B8"
+                                                        BorderThickness="1"
+                                                        CornerRadius="6"
+                                                        MinWidth="215"
+                                                        MaxWidth="285"
+                                                        Margin="0,2,0,8"
+                                                        FlowDirection="RightToLeft">
+                                                    <Border.Effect>
+                                                        <DropShadowEffect Color="#0F172A" BlurRadius="14" ShadowDepth="3" Opacity="0.14"/>
+                                                    </Border.Effect>
+                                                    <StackPanel>
+                                                        <Border Background="#EFF6FF" BorderBrush="#CBD5E1" BorderThickness="0,0,0,1" Padding="10,7" CornerRadius="6,6,0,0">
+                                                            <CheckBox x:Name="ChkAnnualSelectAllCategories"
+                                                                      Content="جميع الفئات"
+                                                                      IsChecked="True"
+                                                                      FontWeight="Bold"
+                                                                      FontSize="12.5"
+                                                                      Foreground="#1E3A8A"
+                                                                      Cursor="Hand"
+                                                                      Checked="ChkAnnualSelectAllCategories_Changed"
+                                                                      Unchecked="ChkAnnualSelectAllCategories_Changed"/>
+                                                        </Border>
+
+                                                        <ScrollViewer MaxHeight="270" VerticalScrollBarVisibility="Auto" Padding="2,4">
+                                                            <ItemsControl x:Name="ItemsAnnualCategories">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <Border Padding="8,4" Margin="2,1" CornerRadius="4">
+                                                                            <Border.Style>
+                                                                                <Style TargetType="Border">
+                                                                                    <Setter Property="Background" Value="Transparent"/>
+                                                                                    <Style.Triggers>
+                                                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                                                            <Setter Property="Background" Value="#F1F5F9"/>
+                                                                                        </Trigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </Border.Style>
+                                                                            <CheckBox Content="{Binding DisplayText}"
+                                                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                                                      FontSize="12.5"
+                                                                                      Foreground="#1E293B"
+                                                                                      Cursor="Hand"
+                                                                                      HorizontalAlignment="Stretch"/>
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </ScrollViewer>
+                                                    </StackPanel>
+                                                </Border>
+                                            </Popup>
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <StackPanel Width="210" Margin="0,2,0,4">
+                                        <TextBlock Text="بحث باسم الموظف:" FontSize="11.5" FontWeight="SemiBold" Margin="0,0,0,2"/>
+                                        <Grid Height="33">
+                                            <TextBox x:Name="TxtAnnualSearchEmployee"
+                                                     Style="{StaticResource ModernTextBox}"
+                                                     Height="33" Padding="28,0,8,0" VerticalContentAlignment="Center"
+                                                     TextChanged="TxtAnnualSearchEmployee_TextChanged"/>
+                                            <TextBlock Text="🔍" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,0,0" FontSize="12.5" Opacity="0.75"/>
+                                            <TextBlock x:Name="TxtAnnualSearchPlaceholder" Text="ابحث باسم الموظف أو الوظيفة..."
+                                                       IsHitTestVisible="False" VerticalAlignment="Center" Margin="28,0,8,0" FontSize="11.5" Foreground="#94A3B8"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </WrapPanel>
+
+                                <!-- السطر الثاني: تبديل وضع الأعمدة + خيارات الأشهر المغلقة والمنقطعين -->
+                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="أعمدة المقيمين:" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,4"/>
+
+                                    <Button x:Name="BtnAnnualModeGroups"
+                                            Content="👥 مجموعات المقيمين"
+                                            Style="{StaticResource PrimaryButton}"
+                                            Height="31" Padding="12,0" FontSize="12" Margin="0,0,6,4"
+                                            Click="BtnAnnualModeGroups_Click"/>
+
+                                    <Button x:Name="BtnAnnualModeEvaluators"
+                                            Content="👤 أسماء المقيمين الأفراد"
+                                            Style="{StaticResource SecondaryButton}"
+                                            Height="31" Padding="12,0" FontSize="12" Margin="0,0,18,4"
+                                            Click="BtnAnnualModeEvaluators_Click"/>
+
+                                    <CheckBox x:Name="ChkAnnualClosedOnly"
+                                              Content="🔒 احتساب الأشهر المعتمدة والمغلقة فقط"
+                                              IsChecked="False" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,18,4"
+                                              Checked="ChkAnnualClosedOnly_Changed" Unchecked="ChkAnnualClosedOnly_Changed"/>
+
+                                    <CheckBox x:Name="ChkAnnualIncludeDiscontinued"
+                                              Content="👥 شمل المنقطعين ممن لديهم تقييمات بالفترة"
+                                              IsChecked="False" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,0,4"
+                                              Checked="AnnualLocalCheckBox_Changed" Unchecked="AnnualLocalCheckBox_Changed"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 2: شريط بطاقات الملخص وتوزيع فئات التقدير الأربعة للتقرير السنوي -->
+                        <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8">
+                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,0,8,4" MinWidth="155">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="الموظفون المقيّمون خلال الفترة" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtAnnualKpiTotalEmps" Text="0 موظف" FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,0,8,4" MinWidth="165">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="متوسط الأداء السنوي العام للمدرسة" FontSize="11.5" Foreground="#1E40AF" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtAnnualKpiSchoolAvg" Text="0 %" FontSize="16" FontWeight="Bold" Foreground="#1D4ED8" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,0,8,4">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <!-- 1. المتميزين -->
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0">
+                                        <TextBlock Text="المتميزين (&#x200E;90-100%&#x200E;)" FontSize="11.5" FontWeight="SemiBold" Foreground="#047857" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtAnnualTierExcellent" Text="0 موظف" FontSize="15" FontWeight="Bold" Foreground="#065F46" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                    </StackPanel>
+
+                                    <Border Width="1" Background="#6EE7B7" Margin="10,2"/>
+
+                                    <!-- 2. جيد جداً -->
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0">
+                                        <TextBlock Text="جيد جداً (&#x200E;80-89%&#x200E;)" FontSize="11.5" FontWeight="SemiBold" Foreground="#1D4ED8" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtAnnualTierVeryGood" Text="0 موظف" FontSize="15" FontWeight="Bold" Foreground="#1E40AF" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                    </StackPanel>
+
+                                    <Border Width="1" Background="#6EE7B7" Margin="10,2"/>
+
+                                    <!-- 3. مقبول -->
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0">
+                                        <TextBlock Text="مقبول (&#x200E;60-79%&#x200E;)" FontSize="11.5" FontWeight="SemiBold" Foreground="#B45309" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtAnnualTierAcceptable" Text="0 موظف" FontSize="15" FontWeight="Bold" Foreground="#92400E" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                    </StackPanel>
+
+                                    <Border Width="1" Background="#6EE7B7" Margin="10,2"/>
+
+                                    <!-- 4. ضعيف -->
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0">
+                                        <TextBlock Text="ضعيف (أقل من 60%)" FontSize="11.5" FontWeight="SemiBold" Foreground="#B91C1C" HorizontalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtAnnualTierWeak" Text="0 موظف" FontSize="15" FontWeight="Bold" Foreground="#991B1B" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="8" Padding="12,7" Margin="0,0,0,4" MinWidth="175">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="إجمالي الحوافز للمعروضين بالفترة" FontSize="11.5" Foreground="#92400E" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtAnnualKpiTotalIncentives" Text="0 ريال" FontSize="16" FontWeight="Bold" Foreground="#B45309" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </WrapPanel>
+
+                        <!-- 3: جدول الأداء السنوي مع تجميد عمودي (م + اسم الموظف) والفرز الرقمي والنقر المزدوج -->
+                        <DataGrid Grid.Row="3" x:Name="GridAnnualReport"
+                                  AutoGenerateColumns="False"
                                   IsReadOnly="True"
-                                  SelectionMode="Extended"
+                                  CanUserSortColumns="True"
+                                  FrozenColumnCount="2"
+                                  SelectionMode="Single"
                                   SelectionUnit="FullRow"
                                   HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Auto">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="م" Binding="{Binding RowNumber}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="50" MinWidth="45"/>
-                                <DataGridTextColumn Header="مكان حساب الموظف" Binding="{Binding BranchName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="120" MinWidth="110"/>
-                                <DataGridTextColumn Header="الحساب المدين" Binding="{Binding DebitAccount}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="230" MinWidth="200"/>
-                                <DataGridTextColumn Header="المبلغ" Binding="{Binding FinalAmountDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="95" MinWidth="85"/>
-                                <DataGridTextColumn Header="الحساب الدائن (الاسم في النظام)" Binding="{Binding CreditAccountSystemName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="240" MinWidth="210"/>
-                                <DataGridTextColumn Header="البيان" Binding="{Binding StatementText}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="*" MinWidth="320"/>
-                                <DataGridTextColumn Header="التاريخ" Binding="{Binding EntryDateFormatted}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="105" MinWidth="95"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </TabItem>
+                                  VerticalScrollBarVisibility="Auto"
+                                  Sorting="GridAnnualReport_Sorting"
+                                  MouseDoubleClick="GridAnnualReport_MouseDoubleClick"/>
+                    </Grid>
+                </Border>
+            </TabItem>
 
-                    <!-- التبويب الثاني: تفصيل درجات المقيمين والأداء الشهري والنسب -->
-                    <TabItem Header="  📊 2. تفصيل درجات المقيمين والأداء الشهري والنسب  " Padding="14,6" FontWeight="Bold">
-                        <DataGrid x:Name="GridDetailedBreakdown" Margin="0,6,0,0"
-                                  IsReadOnly="True"
-                                  SelectionMode="Extended"
-                                  SelectionUnit="FullRow"
-                                  HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollBarVisibility="Auto">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="م" Binding="{Binding RowNumber}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="50" MinWidth="45"/>
-                                <DataGridTextColumn Header="الاسم التقييمي للموظف" Binding="{Binding EvaluationName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="185" MinWidth="165"/>
-                                <DataGridTextColumn Header="الفرع" Binding="{Binding BranchName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="90" MinWidth="80"/>
-                                <DataGridTextColumn Header="الفئة" Binding="{Binding CategoryName}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="110" MinWidth="95"/>
-                                <DataGridTextColumn Header="الوظيفة ونوعها" Binding="{Binding FullJobDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="145" MinWidth="130"/>
-                                <DataGridTextColumn Header="حالة الحافز" Binding="{Binding HasIncentiveDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="115" MinWidth="105"/>
-                                <DataGridTextColumn Header="حالة الاكتمال" Binding="{Binding CompletionStatusDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="100" MinWidth="90"/>
-                                <DataGridTextColumn Header="تفصيل مجموعات المقيمين والأوزان" Binding="{Binding EvaluatorsBreakdownSummary}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="*" MinWidth="360"/>
-                                <DataGridTextColumn Header="معدل الأداء" Binding="{Binding MonthlyAverageDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="90" MinWidth="85"/>
-                                <DataGridTextColumn Header="نسبة الحافز" Binding="{Binding IncentivePercentDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="90" MinWidth="85"/>
-                                <DataGridTextColumn Header="مبلغ الحافز" Binding="{Binding FinalAmountDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="95" MinWidth="85"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </TabItem>
-
-                </TabControl>
-            </Grid>
-        </Border>
+        </TabControl>
     </Grid>
 </UserControl>
-
-
-

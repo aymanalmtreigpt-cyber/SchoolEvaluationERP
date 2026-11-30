@@ -13,7 +13,7 @@ namespace SchoolEvaluationERP.Models
         public bool MustChangePassword { get; set; }
         public bool IsActive { get; set; } = true;
 
-        public string RoleDisplay => IsAdmin ? "مدير النظام (صلاحية كاملة)" : "مستخدم مخصص";
+        public string RoleDisplay => IsAdmin ? "مدير النظام (صلاحية كاملة)" : "مستخدم عادي";
         public string StatusDisplay => IsActive ? "نشط" : "موقوف";
         public string PasswordStatusDisplay => MustChangePassword ? "مطالب بتغييرها عند الدخول" : "معتمدة";
     }

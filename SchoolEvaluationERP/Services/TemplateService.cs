@@ -58,6 +58,69 @@ namespace SchoolEvaluationERP.Services
 
         private static readonly SemaphoreSlim _autoCategorySheetLock = new(1, 1);
 
+        private static async Task BulkInsertSheetEmployeesAsync(
+            SqlConnection conn,
+            SqlTransaction? tx,
+            List<(int SheetID, int EmployeeID, int RowOrder)> rows)
+        {
+            if (rows == null || rows.Count == 0) return;
+
+            var dt = new DataTable();
+            dt.Columns.Add("SheetID", typeof(int));
+            dt.Columns.Add("EmployeeID", typeof(int));
+            dt.Columns.Add("RowOrder", typeof(int));
+
+            foreach (var (sheetId, empId, rowOrder) in rows)
+            {
+                dt.Rows.Add(sheetId, empId, rowOrder);
+            }
+
+            using var bulk = tx != null
+                ? new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+                : new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, null);
+
+            bulk.DestinationTableName = "dbo.SheetEmployees";
+            bulk.BatchSize = 2000;
+            bulk.BulkCopyTimeout = 120;
+            bulk.ColumnMappings.Add("SheetID", "SheetID");
+            bulk.ColumnMappings.Add("EmployeeID", "EmployeeID");
+            bulk.ColumnMappings.Add("RowOrder", "RowOrder");
+
+            await bulk.WriteToServerAsync(dt);
+        }
+
+        private static async Task BulkInsertTwoIntColumnsAsync(
+            SqlConnection conn,
+            SqlTransaction tx,
+            string destinationTable,
+            string col1Name,
+            int col1FixedValue,
+            string col2Name,
+            IReadOnlyCollection<int> col2Values)
+        {
+            if (col2Values == null || col2Values.Count == 0) return;
+
+            var dt = new DataTable();
+            dt.Columns.Add(col1Name, typeof(int));
+            dt.Columns.Add(col2Name, typeof(int));
+
+            foreach (int val2 in col2Values)
+            {
+                dt.Rows.Add(col1FixedValue, val2);
+            }
+
+            using var bulk = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+            {
+                DestinationTableName = destinationTable,
+                BatchSize = 2000,
+                BulkCopyTimeout = 120
+            };
+            bulk.ColumnMappings.Add(col1Name, col1Name);
+            bulk.ColumnMappings.Add(col2Name, col2Name);
+
+            await bulk.WriteToServerAsync(dt);
+        }
+
         public async Task<List<EvaluatorDto>> SearchEvaluatorsAsync(string query = "", bool excludeSystemGroups = false)
         {
             using var conn = new SqlConnection(_connectionString);
@@ -155,6 +218,8 @@ namespace SchoolEvaluationERP.Services
                 if (uncoveredByCategory.Count == 0)
                     return;
 
+                var pendingAutoSheetEmps = new List<(int SheetID, int EmployeeID, int RowOrder)>();
+
                 foreach (var catGroup in uncoveredByCategory)
                 {
                     int catId = catGroup.Key;
@@ -188,12 +253,11 @@ namespace SchoolEvaluationERP.Services
 
                     for (int i = 0; i < orderedEmps.Count; i++)
                     {
-                        await conn.ExecuteAsync(@"
-                            INSERT INTO dbo.SheetEmployees (SheetID, EmployeeID, RowOrder)
-                            VALUES (@SheetID, @EmpID, @Ord);",
-                            new { SheetID = newSheetId, EmpID = orderedEmps[i].EmployeeID, Ord = i + 1 });
+                        pendingAutoSheetEmps.Add((newSheetId, orderedEmps[i].EmployeeID, i + 1));
                     }
                 }
+
+                await BulkInsertSheetEmployeesAsync(conn, null, pendingAutoSheetEmps);
             }
             finally
             {
@@ -1558,25 +1622,27 @@ namespace SchoolEvaluationERP.Services
 
                     int rowOrder = 1;
                     var insertedSheetEmpIds = new HashSet<int>();
+                    var pendingSysSheetEmps = new List<(int SheetID, int EmployeeID, int RowOrder)>();
                     foreach (var emp in sheet.EmployeeRows)
                     {
                         if (!insertedSheetEmpIds.Add(emp.EmployeeID))
                             continue;
 
                         keptEmployeeIdsInTemplate.Add(emp.EmployeeID);
-                        await conn.ExecuteAsync(@"
-                            INSERT INTO dbo.SheetEmployees (SheetID, EmployeeID, RowOrder)
-                            VALUES (@SheetID, @EmpID, @RowOrder)",
-                            new
-                            {
-                                SheetID = targetSheetId,
-                                EmpID = emp.EmployeeID,
-                                RowOrder = rowOrder++
-                            }, tx);
+                        pendingSysSheetEmps.Add((targetSheetId, emp.EmployeeID, rowOrder++));
                     }
+
+                    await BulkInsertSheetEmployeesAsync(conn, tx, pendingSysSheetEmps);
                 }
                 else
                 {
+                    var pendingSheetEmps = new List<(int SheetID, int EmployeeID, int RowOrder)>();
+                    var criteriaTable = new DataTable();
+                    criteriaTable.Columns.Add("SheetID", typeof(int));
+                    criteriaTable.Columns.Add("CriteriaTitle", typeof(string));
+                    criteriaTable.Columns.Add("MaxScore", typeof(decimal));
+                    criteriaTable.Columns.Add("ColumnOrder", typeof(int));
+
                     foreach (var sheet in model.Sheets)
                     {
                         int? dbBranchId = (sheet.TargetBranchID.HasValue && sheet.TargetBranchID.Value > 0)
@@ -1601,16 +1667,11 @@ namespace SchoolEvaluationERP.Services
                         int colOrder = 1;
                         foreach (var col in sheet.CriteriaColumns)
                         {
-                            await conn.ExecuteAsync(@"
-                                INSERT INTO dbo.SheetCriteria (SheetID, CriteriaTitle, MaxScore, ColumnOrder)
-                                VALUES (@SheetID, @Title, @MaxScore, @ColOrder)",
-                                new
-                                {
-                                    SheetID = newSheetId,
-                                    Title = col.CriteriaTitle.Trim(),
-                                    MaxScore = Math.Round(col.MaxScore, 0, MidpointRounding.AwayFromZero),
-                                    ColOrder = colOrder++
-                                }, tx);
+                            criteriaTable.Rows.Add(
+                                newSheetId,
+                                col.CriteriaTitle.Trim(),
+                                Math.Round(col.MaxScore, 0, MidpointRounding.AwayFromZero),
+                                colOrder++);
                         }
 
                         int rowOrder = 1;
@@ -1621,20 +1682,29 @@ namespace SchoolEvaluationERP.Services
                                 continue;
 
                             keptEmployeeIdsInTemplate.Add(emp.EmployeeID);
-                            await conn.ExecuteAsync(@"
-                                INSERT INTO dbo.SheetEmployees (SheetID, EmployeeID, RowOrder)
-                                VALUES (@SheetID, @EmpID, @RowOrder)",
-                                new
-                                {
-                                    SheetID = newSheetId,
-                                    EmpID = emp.EmployeeID,
-                                    RowOrder = rowOrder++
-                                }, tx);
+                            pendingSheetEmps.Add((newSheetId, emp.EmployeeID, rowOrder++));
                         }
                     }
+
+                    if (criteriaTable.Rows.Count > 0)
+                    {
+                        using var bulkCrit = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+                        {
+                            DestinationTableName = "dbo.SheetCriteria",
+                            BatchSize = 1000,
+                            BulkCopyTimeout = 120
+                        };
+                        bulkCrit.ColumnMappings.Add("SheetID", "SheetID");
+                        bulkCrit.ColumnMappings.Add("CriteriaTitle", "CriteriaTitle");
+                        bulkCrit.ColumnMappings.Add("MaxScore", "MaxScore");
+                        bulkCrit.ColumnMappings.Add("ColumnOrder", "ColumnOrder");
+                        await bulkCrit.WriteToServerAsync(criteriaTable);
+                    }
+
+                    await BulkInsertSheetEmployeesAsync(conn, tx, pendingSheetEmps);
                 }
 
-                // [EXCLUSION_MEMORY_V3] حفظ ذاكرة الموظفين المحذوفين يدوياً أو المُعاد إضافتهم يدوياً لكل من القوالب العادية وقوالب النظام
+                // [EXCLUSION_MEMORY_V3] حفظ ذاكرة الموظفين المحذوفين يدوياً أو المُعاد إضافتهم يدوياً لكل من القوالب العادية وقوالب النظام (بشكل دفعات مجمّعة سريعة عبر الشبكة)
                 var (sYear, sMonth) = await ResolvePeriodOrLatestAsync(conn, evalYear, evalMonth, tx);
                 var contEmpsForExcl = await LoadEffectiveContinuingEmployeesAsync(conn, sYear, sMonth, tx);
 
@@ -1651,23 +1721,24 @@ namespace SchoolEvaluationERP.Services
                         .Select(e => e.EmployeeID)
                         .ToList();
 
-                    foreach (int keptId in keptEmployeeIdsInTemplate)
+                    foreach (var chunk in keptEmployeeIdsInTemplate.Chunk(1000))
                     {
                         await conn.ExecuteAsync(
-                            "DELETE FROM dbo.SystemTemplateExcludedEmployees WHERE GroupID = @GID AND EmployeeID = @EmpID",
-                            new { GID = sysGroupId, EmpID = keptId }, tx);
+                            "DELETE FROM dbo.SystemTemplateExcludedEmployees WHERE GroupID = @GID AND EmployeeID IN @Ids",
+                            new { GID = sysGroupId, Ids = chunk }, tx);
                     }
 
-                    foreach (int empId in allEligibleIds)
-                    {
-                        if (!keptEmployeeIdsInTemplate.Contains(empId))
-                        {
-                            await conn.ExecuteAsync(@"
-                                IF NOT EXISTS (SELECT 1 FROM dbo.SystemTemplateExcludedEmployees WHERE GroupID = @GID AND EmployeeID = @EmpID)
-                                    INSERT INTO dbo.SystemTemplateExcludedEmployees (GroupID, EmployeeID) VALUES (@GID, @EmpID);",
-                                new { GID = sysGroupId, EmpID = empId }, tx);
-                        }
-                    }
+                    var existingSysExcluded = (await conn.QueryAsync<int>(
+                        "SELECT EmployeeID FROM dbo.SystemTemplateExcludedEmployees WHERE GroupID = @GID",
+                        new { GID = sysGroupId }, tx)).ToHashSet();
+
+                    var newlySysExcluded = allEligibleIds
+                        .Where(id => !keptEmployeeIdsInTemplate.Contains(id) && !existingSysExcluded.Contains(id))
+                        .Distinct()
+                        .ToList();
+
+                    await BulkInsertTwoIntColumnsAsync(
+                        conn, tx, "dbo.SystemTemplateExcludedEmployees", "GroupID", sysGroupId, "EmployeeID", newlySysExcluded);
 
                     await conn.ExecuteAsync(@"
                         DELETE ee
@@ -1699,23 +1770,27 @@ namespace SchoolEvaluationERP.Services
                         .Select(a => a.EmployeeID)
                         .ToHashSet();
 
-                    foreach (int keptId in keptEmployeeIdsInTemplate)
+                    foreach (var chunk in keptEmployeeIdsInTemplate.Chunk(1000))
                     {
                         await conn.ExecuteAsync(
-                            "DELETE FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID AND EmployeeID = @EmpID",
-                            new { EvalID = model.EvaluatorID, EmpID = keptId }, tx);
+                            "DELETE FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID AND EmployeeID IN @Ids",
+                            new { EvalID = model.EvaluatorID, Ids = chunk }, tx);
                     }
 
-                    foreach (var emp in contEmpsForExcl)
-                    {
-                        if (!assignedToThisEval.Contains(emp.EmployeeID)) continue;
-                        if (keptEmployeeIdsInTemplate.Contains(emp.EmployeeID)) continue;
+                    var existingEvalExcluded = (await conn.QueryAsync<int>(
+                        "SELECT EmployeeID FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
+                        new { EvalID = model.EvaluatorID }, tx)).ToHashSet();
 
-                        await conn.ExecuteAsync(@"
-                            IF NOT EXISTS (SELECT 1 FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID AND EmployeeID = @EmpID)
-                                INSERT INTO dbo.TemplateExcludedEmployees (EvaluatorID, EmployeeID) VALUES (@EvalID, @EmpID);",
-                            new { EvalID = model.EvaluatorID, EmpID = emp.EmployeeID }, tx);
-                    }
+                    var newlyEvalExcluded = contEmpsForExcl
+                        .Where(emp => assignedToThisEval.Contains(emp.EmployeeID)
+                                      && !keptEmployeeIdsInTemplate.Contains(emp.EmployeeID)
+                                      && !existingEvalExcluded.Contains(emp.EmployeeID))
+                        .Select(emp => emp.EmployeeID)
+                        .Distinct()
+                        .ToList();
+
+                    await BulkInsertTwoIntColumnsAsync(
+                        conn, tx, "dbo.TemplateExcludedEmployees", "EvaluatorID", model.EvaluatorID, "EmployeeID", newlyEvalExcluded);
                 }
 
                 await tx.CommitAsync();

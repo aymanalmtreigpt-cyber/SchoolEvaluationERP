@@ -525,13 +525,32 @@ namespace SchoolEvaluationERP.Services
                         "DELETE FROM dbo.MonthlyCategoryEvaluatorGroups WHERE EvalYear = @Year AND EvalMonth = @Month",
                         new { Year = dstYear, Month = dstMonth }, tx);
 
-                    foreach (var w in srcWeights)
+                    if (srcWeights.Count > 0)
                     {
-                        await conn.ExecuteAsync(@"
-                            INSERT INTO dbo.MonthlyCategoryEvaluatorGroups (EvalYear, EvalMonth, CategoryID, GroupID, WeightScore, UpdatedAt)
-                            VALUES (@Year, @Month, @CatID, @GrpID, @Weight, SYSDATETIME())",
-                            new { Year = dstYear, Month = dstMonth, CatID = w.CategoryID, GrpID = w.GroupID, Weight = w.WeightScore }, tx);
-                        copiedWeights++;
+                        var dtWeights = new DataTable();
+                        dtWeights.Columns.Add("EvalYear", typeof(int));
+                        dtWeights.Columns.Add("EvalMonth", typeof(int));
+                        dtWeights.Columns.Add("CategoryID", typeof(int));
+                        dtWeights.Columns.Add("GroupID", typeof(int));
+                        dtWeights.Columns.Add("WeightScore", typeof(decimal));
+                        dtWeights.Columns.Add("UpdatedAt", typeof(DateTime));
+
+                        var now = DateTime.Now;
+                        foreach (var w in srcWeights)
+                        {
+                            dtWeights.Rows.Add(dstYear, dstMonth, w.CategoryID, w.GroupID, w.WeightScore, now);
+                        }
+
+                        using var bulkW = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+                        {
+                            DestinationTableName = "dbo.MonthlyCategoryEvaluatorGroups",
+                            BatchSize = 1000,
+                            BulkCopyTimeout = 120
+                        };
+                        foreach (DataColumn col in dtWeights.Columns)
+                            bulkW.ColumnMappings.Add(col.ColumnName, col.ColumnName);
+                        await bulkW.WriteToServerAsync(dtWeights);
+                        copiedWeights = srcWeights.Count;
                     }
                 }
 
@@ -542,13 +561,33 @@ namespace SchoolEvaluationERP.Services
                         "DELETE FROM dbo.MonthlyEmployeeEvaluators WHERE EvalYear = @Year AND EvalMonth = @Month",
                         new { Year = dstYear, Month = dstMonth }, tx);
 
-                    foreach (var a in srcAssigns)
+                    if (srcAssigns.Count > 0)
                     {
-                        await conn.ExecuteAsync(@"
-                            INSERT INTO dbo.MonthlyEmployeeEvaluators (EvalYear, EvalMonth, EmployeeID, EvaluatorID, UpdatedAt)
-                            VALUES (@Year, @Month, @EmpID, @EvalID, SYSDATETIME())",
-                            new { Year = dstYear, Month = dstMonth, EmpID = a.EmployeeID, EvalID = a.EvaluatorID }, tx);
-                        copiedAssigns++;
+                        var dtAssigns = new DataTable();
+                        dtAssigns.Columns.Add("EvalYear", typeof(int));
+                        dtAssigns.Columns.Add("EvalMonth", typeof(int));
+                        dtAssigns.Columns.Add("EmployeeID", typeof(int));
+                        dtAssigns.Columns.Add("EvaluatorID", typeof(int));
+                        dtAssigns.Columns.Add("UpdatedAt", typeof(DateTime));
+
+                        var now = DateTime.Now;
+                        var seenAssigns = new HashSet<(int EmpId, int EvalId)>();
+                        foreach (var a in srcAssigns)
+                        {
+                            if (!seenAssigns.Add((a.EmployeeID, a.EvaluatorID))) continue;
+                            dtAssigns.Rows.Add(dstYear, dstMonth, a.EmployeeID, a.EvaluatorID, now);
+                        }
+
+                        using var bulkA = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+                        {
+                            DestinationTableName = "dbo.MonthlyEmployeeEvaluators",
+                            BatchSize = 2000,
+                            BulkCopyTimeout = 120
+                        };
+                        foreach (DataColumn col in dtAssigns.Columns)
+                            bulkA.ColumnMappings.Add(col.ColumnName, col.ColumnName);
+                        await bulkA.WriteToServerAsync(dtAssigns);
+                        copiedAssigns = dtAssigns.Rows.Count;
                     }
 
                     var srcSnaps = await GetEffectiveEmployeeSnapshotsAsync(conn, srcYear, srcMonth, tx);
@@ -556,21 +595,33 @@ namespace SchoolEvaluationERP.Services
                         "DELETE FROM dbo.MonthlyEmployeeSnapshots WHERE EvalYear = @Year AND EvalMonth = @Month",
                         new { Year = dstYear, Month = dstMonth }, tx);
 
-                    foreach (var s in srcSnaps.Values)
+                    if (srcSnaps.Count > 0)
                     {
-                        await conn.ExecuteAsync(@"
-                            INSERT INTO dbo.MonthlyEmployeeSnapshots (EvalYear, EvalMonth, EmployeeID, CategoryID, HasIncentive, IsContinuing, UpdatedAt)
-                            VALUES (@Year, @Month, @EmpID, @CatID, @HasInc, @IsCont, SYSDATETIME())",
-                            new
-                            {
-                                Year = dstYear,
-                                Month = dstMonth,
-                                EmpID = s.EmployeeID,
-                                CatID = s.CategoryID,
-                                HasInc = s.HasIncentive,
-                                IsCont = s.IsContinuing
-                            }, tx);
-                        copiedSnaps++;
+                        var dtSnaps = new DataTable();
+                        dtSnaps.Columns.Add("EvalYear", typeof(int));
+                        dtSnaps.Columns.Add("EvalMonth", typeof(int));
+                        dtSnaps.Columns.Add("EmployeeID", typeof(int));
+                        dtSnaps.Columns.Add("CategoryID", typeof(int));
+                        dtSnaps.Columns.Add("HasIncentive", typeof(bool));
+                        dtSnaps.Columns.Add("IsContinuing", typeof(bool));
+                        dtSnaps.Columns.Add("UpdatedAt", typeof(DateTime));
+
+                        var now = DateTime.Now;
+                        foreach (var s in srcSnaps.Values)
+                        {
+                            dtSnaps.Rows.Add(dstYear, dstMonth, s.EmployeeID, s.CategoryID, s.HasIncentive, s.IsContinuing, now);
+                        }
+
+                        using var bulkS = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+                        {
+                            DestinationTableName = "dbo.MonthlyEmployeeSnapshots",
+                            BatchSize = 2000,
+                            BulkCopyTimeout = 120
+                        };
+                        foreach (DataColumn col in dtSnaps.Columns)
+                            bulkS.ColumnMappings.Add(col.ColumnName, col.ColumnName);
+                        await bulkS.WriteToServerAsync(dtSnaps);
+                        copiedSnaps = dtSnaps.Rows.Count;
                     }
                 }
 
@@ -588,21 +639,30 @@ namespace SchoolEvaluationERP.Services
                             "DELETE FROM dbo.MonthlyCategoryIncentives WHERE EvalYear = @Year AND EvalMonth = @Month",
                             new { Year = dstYear, Month = dstMonth }, tx);
 
+                        var dtInc = new DataTable();
+                        dtInc.Columns.Add("EvalYear", typeof(int));
+                        dtInc.Columns.Add("EvalMonth", typeof(int));
+                        dtInc.Columns.Add("CategoryID", typeof(int));
+                        dtInc.Columns.Add("MaxIncentiveAmount", typeof(decimal));
+                        dtInc.Columns.Add("MinIncentiveAmount", typeof(decimal));
+                        dtInc.Columns.Add("UpdatedAt", typeof(DateTime));
+
+                        var now = DateTime.Now;
                         foreach (var inc in srcInc)
                         {
-                            await conn.ExecuteAsync(@"
-                                INSERT INTO dbo.MonthlyCategoryIncentives (EvalYear, EvalMonth, CategoryID, MaxIncentiveAmount, MinIncentiveAmount, UpdatedAt)
-                                VALUES (@Year, @Month, @CatID, @MaxAmt, @MinAmt, SYSDATETIME())",
-                                new
-                                {
-                                    Year = dstYear,
-                                    Month = dstMonth,
-                                    CatID = (int)inc.CategoryID,
-                                    MaxAmt = (decimal)inc.MaxIncentiveAmount,
-                                    MinAmt = (decimal)inc.MinIncentiveAmount
-                                }, tx);
-                            copiedIncentives++;
+                            dtInc.Rows.Add(dstYear, dstMonth, (int)inc.CategoryID, (decimal)inc.MaxIncentiveAmount, (decimal)inc.MinIncentiveAmount, now);
                         }
+
+                        using var bulkInc = new SqlBulkCopy(conn, SqlBulkCopyOptions.CheckConstraints, tx)
+                        {
+                            DestinationTableName = "dbo.MonthlyCategoryIncentives",
+                            BatchSize = 1000,
+                            BulkCopyTimeout = 120
+                        };
+                        foreach (DataColumn col in dtInc.Columns)
+                            bulkInc.ColumnMappings.Add(col.ColumnName, col.ColumnName);
+                        await bulkInc.WriteToServerAsync(dtInc);
+                        copiedIncentives = dtInc.Rows.Count;
                     }
                 }
 
@@ -674,8 +734,7 @@ namespace SchoolEvaluationERP.Services
 
         public async Task<(bool IsSuccess, string Message)> RebuildMonthConfigFromSavedEvaluationsAsync(int year, int month)
         {
-            if (!CheckPermission("MasterData", "update", out string permErr) &&
-                !CheckPermission("FinalReport", "update", out permErr))
+            if (!CheckPermission("MasterData", "update", out string permErr))
             {
                 return (false, permErr);
             }

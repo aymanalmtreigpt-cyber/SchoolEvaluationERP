@@ -15,6 +15,10 @@ namespace SchoolEvaluationERP.Views
     /// </summary>
     public static class ScoreGridNavigationHelper
     {
+        public static bool IsDigitKey(Key key) =>
+            (key >= Key.D0 && key <= Key.D9) ||
+            (key >= Key.NumPad0 && key <= Key.NumPad9);
+
         public static void AttachEditorHandlers(
             DataGrid grid,
             DataGridPreparingCellForEditEventArgs e,
@@ -30,7 +34,12 @@ namespace SchoolEvaluationERP.Views
             int critIndex = gridColIndex - firstCriteriaColumnIndex;
             if (critIndex < 0 || critIndex >= criteriaCount) return;
 
+            int effectiveMaxAllowed = empRow.IsCountBasedMode ? 365 : empRow.GetMaxScoreAt(critIndex);
+            int allowedDigitsCount = Math.Max(1, effectiveMaxAllowed.ToString(CultureInfo.InvariantCulture).Length);
+            tb.MaxLength = allowedDigitsCount;
+
             bool isAdvancing = false;
+            bool isInternalTextChange = false;
 
             void TriggerAdvance()
             {
@@ -46,7 +55,19 @@ namespace SchoolEvaluationERP.Views
 
             tb.PreviewTextInput += (_, textArgs) =>
             {
+                if (isAdvancing)
+                {
+                    textArgs.Handled = true;
+                    return;
+                }
+
                 string norm = WeeklyScoreRowViewModel.NormalizeAsciiDigits(textArgs.Text);
+                if (string.IsNullOrEmpty(norm))
+                {
+                    textArgs.Handled = true;
+                    return;
+                }
+
                 foreach (char ch in norm)
                 {
                     if (!char.IsDigit(ch))
@@ -55,20 +76,30 @@ namespace SchoolEvaluationERP.Views
                         return;
                     }
                 }
+
+                // منع تجاوز عدد الخانات المسموح به عند الكتابة السريعة أو المتكررة
+                int currentRemainingLen = tb.Text.Length - tb.SelectionLength;
+                if (currentRemainingLen + norm.Length > allowedDigitsCount)
+                {
+                    textArgs.Handled = true;
+                }
             };
 
             DataObject.AddPastingHandler(tb, (_, pasteArgs) =>
             {
+                if (isAdvancing)
+                {
+                    pasteArgs.CancelCommand();
+                    return;
+                }
+
                 if (pasteArgs.DataObject.GetDataPresent(typeof(string)))
                 {
-                    string pasted = WeeklyScoreRowViewModel.NormalizeAsciiDigits((string)pasteArgs.DataObject.GetData(typeof(string)));
-                    foreach (char ch in pasted.Trim())
+                    string pasted = WeeklyScoreRowViewModel.NormalizeAsciiDigits((string)pasteArgs.DataObject.GetData(typeof(string))).Trim();
+                    if (pasted.Length == 0 || pasted.Length > allowedDigitsCount || !int.TryParse(pasted, NumberStyles.None, CultureInfo.InvariantCulture, out int _))
                     {
-                        if (!char.IsDigit(ch))
-                        {
-                            pasteArgs.CancelCommand();
-                            return;
-                        }
+                        pasteArgs.CancelCommand();
+                        return;
                     }
                 }
                 else
@@ -79,6 +110,13 @@ namespace SchoolEvaluationERP.Views
 
             tb.PreviewKeyDown += (_, keyArgs) =>
             {
+                // منع التكرار التلقائي للأرقام عند الضغط المطول على الكيبورد نهائياً
+                if (keyArgs.IsRepeat && (IsDigitKey(keyArgs.Key) || keyArgs.Key == Key.Enter || keyArgs.Key == Key.Tab))
+                {
+                    keyArgs.Handled = true;
+                    return;
+                }
+
                 if (keyArgs.Key == Key.Space)
                 {
                     keyArgs.Handled = true;
@@ -88,16 +126,20 @@ namespace SchoolEvaluationERP.Views
                 if (keyArgs.Key == Key.Enter)
                 {
                     keyArgs.Handled = true;
+                    if (isAdvancing) return;
+
                     string clean = WeeklyScoreRowViewModel.NormalizeAsciiDigits(tb.Text.Trim());
                     if (string.IsNullOrEmpty(clean))
                     {
                         empRow.SetScoreAt(critIndex, null);
+                        isInternalTextChange = true;
                         tb.Text = string.Empty;
+                        isInternalTextChange = false;
                         TriggerAdvance();
                         return;
                     }
 
-                    int maxScore = empRow.GetMaxScoreAt(critIndex);
+                    int maxScore = effectiveMaxAllowed;
                     int parsed = 0;
                     if (int.TryParse(clean, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
                     {
@@ -112,20 +154,24 @@ namespace SchoolEvaluationERP.Views
                             MessageBoxButton.OK,
                             MessageBoxImage.Warning);
                         parsed = maxScore;
+                        isInternalTextChange = true;
                         tb.Text = maxScore.ToString(CultureInfo.InvariantCulture);
                         tb.SelectAll();
+                        isInternalTextChange = false;
                         return;
                     }
 
                     empRow.SetScoreAt(critIndex, Math.Max(0, parsed));
+                    isInternalTextChange = true;
                     tb.Text = empRow.GetScoreAt(critIndex).ToString(CultureInfo.InvariantCulture);
+                    isInternalTextChange = false;
                     TriggerAdvance();
                 }
             };
 
             void EvaluateCurrentText()
             {
-                if (isAdvancing) return;
+                if (isAdvancing || isInternalTextChange) return;
 
                 string rawText = tb.Text.Trim();
                 if (string.IsNullOrEmpty(rawText))
@@ -139,8 +185,8 @@ namespace SchoolEvaluationERP.Views
                 if (!int.TryParse(clean, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val))
                     return;
 
-                int maxScore = empRow.GetMaxScoreAt(critIndex);
-                int maxDigits = Math.Max(1, maxScore.ToString(CultureInfo.InvariantCulture).Length);
+                int maxScore = effectiveMaxAllowed;
+                int maxDigits = allowedDigitsCount;
 
                 if (val > maxScore)
                 {
@@ -150,11 +196,11 @@ namespace SchoolEvaluationERP.Views
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
 
-                    isAdvancing = true;
+                    isInternalTextChange = true;
                     empRow.SetScoreAt(critIndex, maxScore);
                     tb.Text = maxScore.ToString(CultureInfo.InvariantCulture);
                     tb.SelectAll();
-                    isAdvancing = false;
+                    isInternalTextChange = false;
                     onScoreUpdated?.Invoke();
                     return;
                 }
@@ -162,15 +208,14 @@ namespace SchoolEvaluationERP.Views
                 empRow.SetScoreAt(critIndex, val);
                 onScoreUpdated?.Invoke();
 
-                // الانتقال التلقائي الفوري في حالتين:
-                // 1) استيفاء عدد خانات الدرجة القصوى للعمود (مثلاً رقم واحد في عمود من 5، أو رقمين مثل 20 أو 05 في عمود من 25)
-                // 2) الإدخال الذكي لرقم واحد مستحيل إكماله برقم ثانٍ ضمن سقف العمود (مثل كتابة 4 في عمود درجته 25 لأن 40 > 25)
                 bool reachedMaxDigits = clean.Length >= maxDigits;
                 bool smartSingleDigitComplete = val > 0 && (val * 10) > maxScore;
 
                 if (reachedMaxDigits || smartSingleDigitComplete)
                 {
+                    isInternalTextChange = true;
                     tb.Text = val.ToString(CultureInfo.InvariantCulture);
+                    isInternalTextChange = false;
                     TriggerAdvance();
                 }
             }

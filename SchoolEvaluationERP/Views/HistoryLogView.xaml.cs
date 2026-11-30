@@ -24,11 +24,21 @@ namespace SchoolEvaluationERP.Views
         private WeeklyEvaluationWorkspaceModel? _currentRecordWorkspace;
         private WeeklyEntrySheetModel? _activeDetailSheet;
         private bool _isInitializingFilters;
+        private int _historySearchVersion;
+        private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounceTimer = new()
+        {
+            Interval = TimeSpan.FromMilliseconds(200)
+        };
 
         public HistoryLogView()
         {
             _isInitializingFilters = true;
             InitializeComponent();
+            _historySearchDebounceTimer.Tick += async (_, _) =>
+            {
+                _historySearchDebounceTimer.Stop();
+                await RefreshHistoryRecordsGridAsync();
+            };
             _isInitializingFilters = false;
 
             Loaded += async (_, _) =>
@@ -72,18 +82,30 @@ namespace SchoolEvaluationERP.Views
         {
             if (_isInitializingFilters) return;
 
+            int reqVer = ++_historySearchVersion;
             string evalSearch = TxtSearchEvaluator.Text.Trim();
             int? yearFilter = (CmbFilterYear.SelectedItem as FilterOptionItem)?.Value;
             int? monthFilter = (CmbFilterMonth.SelectedItem as FilterOptionItem)?.Value;
 
             var records = await _service.GetEvaluationHistoryLogsAsync(evalSearch, yearFilter, monthFilter, restrictToAssignedUser: true);
+            if (reqVer != _historySearchVersion) return;
+
             GridHistoryRecords.ItemsSource = records;
             TxtRecordsCountBadge.Text = $"إجمالي السجلات المحفوظة: {records.Count}";
         }
 
         private async void FilterControl_Changed(object sender, TextChangedEventArgs e)
         {
-            await RefreshHistoryRecordsGridAsync();
+            if (_isInitializingFilters) return;
+            _historySearchDebounceTimer.Stop();
+            if (string.IsNullOrWhiteSpace(TxtSearchEvaluator.Text))
+            {
+                await RefreshHistoryRecordsGridAsync();
+            }
+            else
+            {
+                _historySearchDebounceTimer.Start();
+            }
         }
 
         private async void FilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

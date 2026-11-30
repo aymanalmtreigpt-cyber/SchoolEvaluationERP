@@ -313,7 +313,20 @@
         <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
     </Style>
 
-    <!-- نمط رؤوس الأعمدة مع التفاف النص التلقائي -->
+    <Style x:Key="ColumnHeaderGripperStyle" TargetType="Thumb">
+        <Setter Property="Width" Value="6"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="SizeWE"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- نمط رؤوس الأعمدة مع التفاف النص التلقائي ورمز واضح للترتيب التصاعدي أو التنازلي -->
     <Style TargetType="DataGridColumnHeader">
         <Setter Property="Background" Value="#F1F5F9"/>
         <Setter Property="Foreground" Value="#1E293B"/>
@@ -325,6 +338,78 @@
         <Setter Property="BorderThickness" Value="0,0,1,1"/>
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="DataGridColumnHeader">
+                    <Grid>
+                        <Border x:Name="headerBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <ContentPresenter Grid.Column="0"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True"/>
+
+                                <Border x:Name="sortBadge"
+                                        Grid.Column="1"
+                                        Visibility="Collapsed"
+                                        Background="#DBEAFE"
+                                        BorderBrush="#93C5FD"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="4,1"
+                                        Margin="5,0,0,0"
+                                        VerticalAlignment="Center">
+                                    <TextBlock x:Name="sortArrow"
+                                               Text="▼"
+                                               FontSize="10.5"
+                                               FontWeight="Bold"
+                                               Foreground="#1D4ED8"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <Thumb x:Name="PART_LeftHeaderGripper"
+                               HorizontalAlignment="Left"
+                               Style="{StaticResource ColumnHeaderGripperStyle}"/>
+                        <Thumb x:Name="PART_RightHeaderGripper"
+                               HorizontalAlignment="Right"
+                               Style="{StaticResource ColumnHeaderGripperStyle}"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="headerBorder" Property="Background" Value="#E2E8F0"/>
+                        </Trigger>
+                        <Trigger Property="SortDirection" Value="Ascending">
+                            <Setter TargetName="headerBorder" Property="Background" Value="#EFF6FF"/>
+                            <Setter TargetName="headerBorder" Property="BorderBrush" Value="#60A5FA"/>
+                            <Setter Property="Foreground" Value="#1E3A8A"/>
+                            <Setter TargetName="sortBadge" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="sortArrow" Property="Text" Value="▲"/>
+                            <Setter TargetName="sortBadge" Property="ToolTip" Value="مرتب تصاعدياً (من الأقل للأعلى)"/>
+                        </Trigger>
+                        <Trigger Property="SortDirection" Value="Descending">
+                            <Setter TargetName="headerBorder" Property="Background" Value="#EFF6FF"/>
+                            <Setter TargetName="headerBorder" Property="BorderBrush" Value="#60A5FA"/>
+                            <Setter Property="Foreground" Value="#1E3A8A"/>
+                            <Setter TargetName="sortBadge" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="sortArrow" Property="Text" Value="▼"/>
+                            <Setter TargetName="sortBadge" Property="ToolTip" Value="مرتب تنازلياً (من الأعلى للأقل)"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
         <Style.Resources>
             <Style TargetType="TextBlock">
                 <Setter Property="TextWrapping" Value="Wrap"/>

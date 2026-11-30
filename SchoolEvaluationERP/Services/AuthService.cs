@@ -40,6 +40,42 @@ namespace SchoolEvaluationERP.Services
         private readonly string _connectionString;
         public static AuthenticatedUserSession? CurrentSession { get; private set; }
 
+        private static int? _sensitiveBackupUnlockedUserId;
+        private static DateTime? _sensitiveBackupUnlockedUntilUtc;
+        public static readonly TimeSpan SensitiveBackupUnlockDuration = TimeSpan.FromMinutes(2);
+
+        public static bool IsSensitiveBackupActionUnlocked()
+        {
+            if (CurrentSession == null || !CurrentSession.IsAdmin)
+                return false;
+
+            if (_sensitiveBackupUnlockedUserId != CurrentSession.UserID || !_sensitiveBackupUnlockedUntilUtc.HasValue)
+                return false;
+
+            if (DateTime.UtcNow >= _sensitiveBackupUnlockedUntilUtc.Value)
+            {
+                LockSensitiveBackupActionsNow();
+                return false;
+            }
+
+            return true;
+        }
+
+        public static TimeSpan GetSensitiveBackupUnlockRemaining()
+        {
+            if (!IsSensitiveBackupActionUnlocked() || !_sensitiveBackupUnlockedUntilUtc.HasValue)
+                return TimeSpan.Zero;
+
+            var rem = _sensitiveBackupUnlockedUntilUtc.Value - DateTime.UtcNow;
+            return rem > TimeSpan.Zero ? rem : TimeSpan.Zero;
+        }
+
+        public static void LockSensitiveBackupActionsNow()
+        {
+            _sensitiveBackupUnlockedUserId = null;
+            _sensitiveBackupUnlockedUntilUtc = null;
+        }
+
         public AuthService() : this(AppConfigService.ConnectionString) { }
 
         public AuthService(string connectionString)
@@ -136,7 +172,49 @@ namespace SchoolEvaluationERP.Services
 
         public static void Logout()
         {
+            LockSensitiveBackupActionsNow();
             CurrentSession = null;
+        }
+
+        public async Task<(bool IsValid, string ErrorMessage)> VerifyCurrentAdminPasswordAndUnlockAsync(string enteredPassword)
+        {
+            if (CurrentSession == null || !CurrentSession.IsAdmin)
+                return (false, "هذه العملية متاحة لمدير النظام (Admin) فقط.");
+
+            if (string.IsNullOrWhiteSpace(enteredPassword))
+                return (false, "يرجى إدخال كلمة مرور مدير النظام للتأكيد.");
+
+            try
+            {
+                using var conn = new SqlConnection(_connectionString);
+                await conn.OpenAsync();
+
+                var user = await conn.QueryFirstOrDefaultAsync<dynamic>(
+                    "SELECT UserID, PasswordHash, PasswordSalt, IsAdmin, IsActive FROM dbo.Users WHERE UserID = @UserID",
+                    new { UserID = CurrentSession.UserID });
+
+                if (user == null)
+                {
+                    user = await conn.QueryFirstOrDefaultAsync<dynamic>(
+                        "SELECT UserID, PasswordHash, PasswordSalt, IsAdmin, IsActive FROM dbo.Users WHERE Username = @Username AND IsAdmin = 1",
+                        new { Username = CurrentSession.Username });
+                }
+
+                if (user == null || !(bool)user!.IsActive || !(bool)user!.IsAdmin)
+                    return (false, "تعذر التحقق من صلاحية حساب مدير النظام الحالي.");
+
+                string actualHash = ComputeSha256Hash(enteredPassword, (string)user!.PasswordSalt);
+                if (!string.Equals((string)user!.PasswordHash, actualHash, StringComparison.OrdinalIgnoreCase))
+                    return (false, "كلمة المرور غير صحيحة. يرجى المحاولة مرة أخرى.");
+
+                _sensitiveBackupUnlockedUserId = CurrentSession.UserID;
+                _sensitiveBackupUnlockedUntilUtc = DateTime.UtcNow.Add(SensitiveBackupUnlockDuration);
+                return (true, string.Empty);
+            }
+            catch (Exception ex)
+            {
+                return (false, $"تعذر التحقق من كلمة المرور: {ex.Message}");
+            }
         }
 
         public async Task<(bool IsSuccess, string ErrorMessage)> ChangeOwnPasswordAsync(int userId, string currentPassword, string newPassword)

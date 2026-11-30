@@ -1,0 +1,488 @@
+<UserControl x:Class="SchoolEvaluationERP.Views.HomeDashboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FlowDirection="RightToLeft"
+             FontFamily="Segoe UI">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="2">
+        <StackPanel Margin="2">
+
+            <!-- 1. الشريط العلوي: الترحيب + اختيار الشهر والسنة + حالة الشهر -->
+            <Border Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtWelcomeTitle"
+                                       Text="مرحباً بك في لوحة المتابعة الشهرية"
+                                       FontSize="17" FontWeight="Bold"
+                                       Foreground="{StaticResource TextPrimaryBrush}"
+                                       Margin="0,0,10,0" VerticalAlignment="Center"/>
+
+                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="8,3" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtRoleBadge" Text="لوحة المتابعة الشاملة" FontSize="11.5" FontWeight="Bold" Foreground="#1E40AF"/>
+                            </Border>
+                        </WrapPanel>
+
+                        <Border x:Name="BadgeMonthLockState" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1"
+                                CornerRadius="6" Padding="10,4" Margin="0,6,0,0" HorizontalAlignment="Left">
+                            <TextBlock x:Name="TxtMonthLockState"
+                                       Text="جاري قراءة بيانات الشهر..."
+                                       FontSize="12" FontWeight="Bold" Foreground="#1E40AF" TextWrapping="Wrap"/>
+                        </Border>
+                    </StackPanel>
+
+                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Width="95" Margin="0,0,8,0">
+                            <TextBlock Text="السنة:" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,2"/>
+                            <ComboBox x:Name="CmbDashboardYear" Style="{StaticResource ModernComboBox}" Height="34"
+                                      SelectionChanged="PeriodSelector_SelectionChanged"/>
+                        </StackPanel>
+
+                        <StackPanel Width="140" Margin="0,0,10,0">
+                            <TextBlock Text="الشهر:" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,2"/>
+                            <ComboBox x:Name="CmbDashboardMonth" Style="{StaticResource ModernComboBox}" Height="34"
+                                      DisplayMemberPath="DisplayText" SelectedValuePath="MonthNumber"
+                                      SelectionChanged="PeriodSelector_SelectionChanged"/>
+                        </StackPanel>
+
+                        <Button x:Name="BtnRefreshDashboard" Content="🔄 تحديث المؤشرات"
+                                Style="{StaticResource SecondaryButton}" Height="34" Padding="14,0" VerticalAlignment="Bottom"
+                                Click="BtnRefreshDashboard_Click"/>
+                    </WrapPanel>
+                </Grid>
+            </Border>
+
+            <!-- شريط التنبيه الذكي بوجود شهر سابق مفتوح قيد الإكمال -->
+            <Border x:Name="BannerSmartPriorMonth"
+                    Visibility="Collapsed"
+                    Background="#FFFBEB" BorderBrush="#F59E0B" BorderThickness="1.5"
+                    CornerRadius="8" Padding="12,8" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" x:Name="TxtSmartPriorMonth"
+                               Text="💡 يوجد شهر سابق مفتوح لم يُعتمد ويُغلق نهائياً بعد وفيه تقييمات جارية."
+                               FontSize="12.5" FontWeight="Bold" Foreground="#92400E"
+                               VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                    <Button Grid.Column="1" x:Name="BtnSwitchToPriorMonth"
+                            Content="الانتقال للشهر السابق ⬅"
+                            Style="{StaticResource PrimaryButton}" Background="#D97706"
+                            Height="31" Padding="12,0" FontSize="12"
+                            Click="BtnSwitchToPriorMonth_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- 2. بطاقات الملخص التنفيذي والمالي (للإدارة والمشرفين) -->
+            <WrapPanel x:Name="PanelSupervisorKpis" Orientation="Horizontal" Margin="0,0,0,8">
+                <!-- بطاقة 1: الموظفون المستمرون -->
+                <Border Background="#FFFFFF" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,8,6" MinWidth="185">
+                    <StackPanel>
+                        <TextBlock Text="👥 الموظفون المستمرون بالشهر" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock x:Name="TxtKpiContinuingEmps" Text="0 موظف" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,3,0,2"/>
+                        <TextBlock x:Name="TxtKpiContinuingSub" Text="المشمولون بالحافز: 0 موظف" FontSize="11.5" Foreground="#475569"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- بطاقة 2: نسبة إنجاز المقيمين -->
+                <Border Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,8,6" MinWidth="195">
+                    <StackPanel>
+                        <TextBlock Text="✅ نسبة إنجاز قوالب التقييم" FontSize="12" FontWeight="SemiBold" Foreground="#1E40AF"/>
+                        <TextBlock x:Name="TxtKpiEvalCompletion" Text="0%" FontSize="20" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,3,0,2"/>
+                        <TextBlock x:Name="TxtKpiEvalCompletionSub" Text="مكتمل 0 من 0 قالب" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E3A8A"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- بطاقة 3: متوسط الأداء العام -->
+                <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,8,6" MinWidth="195">
+                    <StackPanel>
+                        <TextBlock Text="📈 متوسط الأداء العام بالشهر" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock x:Name="TxtKpiOverallAverage" Text="0%" FontSize="20" FontWeight="Bold" Foreground="#0F172A" Margin="0,3,0,2"/>
+                        <TextBlock x:Name="TxtKpiAverageDelta" Text="مقارنة بالشهر السابق: —" FontSize="11.5" FontWeight="SemiBold" Foreground="#64748B"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- بطاقة 4: نسبة المستحقين للحافز -->
+                <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,8,6" MinWidth="205">
+                    <StackPanel>
+                        <TextBlock Text="🏆 المستحقون للحافز (≥ 81%)" FontSize="12" FontWeight="SemiBold" Foreground="#047857"/>
+                        <TextBlock x:Name="TxtKpiDeservingSummary" Text="0 مستحق (0%)" FontSize="20" FontWeight="Bold" Foreground="#065F46" Margin="0,3,0,2"/>
+                        <TextBlock x:Name="TxtKpiDeservingDelta" Text="مقارنة بالشهر السابق: —" FontSize="11.5" FontWeight="SemiBold" Foreground="#047857"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- بطاقة 5: إجمالي الحوافز المتوقعة (تظهر فقط لمن يملك صلاحية مالية) -->
+                <Border x:Name="CardKpiExpectedPayout" Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1.5" CornerRadius="10" Padding="15,10" Margin="0,0,0,6" MinWidth="225">
+                    <StackPanel>
+                        <TextBlock Text="💰 إجمالي الحوافز المتوقعة بالشهر" FontSize="12" FontWeight="Bold" Foreground="#92400E"/>
+                        <TextBlock x:Name="TxtKpiExpectedPayout" Text="0 ريال" FontSize="20" FontWeight="Bold" Foreground="#92400E" Margin="0,3,0,2"/>
+                        <TextBlock x:Name="TxtKpiPayoutDelta" Text="مقارنة بالشهر السابق: —" FontSize="11.5" FontWeight="SemiBold" Foreground="#B45309"/>
+                    </StackPanel>
+                </Border>
+            </WrapPanel>
+
+            <!-- بطاقات مخصصة للمستخدم العادي (المقيم) عند دخوله -->
+            <Border x:Name="PanelEvaluatorPersonalBanner"
+                    Visibility="Collapsed"
+                    Style="{StaticResource CardStyle}" Padding="14,12" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,10,4" MinWidth="170">
+                            <StackPanel>
+                                <TextBlock Text="القوالب المسندة إليك" FontSize="11.5" Foreground="#1E40AF"/>
+                                <TextBlock x:Name="TxtPersonalAssignedCount" Text="0 قالب" FontSize="17" FontWeight="Bold" Foreground="#1E3A8A"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,10,4" MinWidth="170">
+                            <StackPanel>
+                                <TextBlock Text="القوالب المكتملة ✔" FontSize="11.5" Foreground="#047857"/>
+                                <TextBlock x:Name="TxtPersonalCompletedCount" Text="0 مكتمل" FontSize="17" FontWeight="Bold" Foreground="#065F46"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,10,4" MinWidth="185">
+                            <StackPanel>
+                                <TextBlock Text="إجمالي الموظفين المتبقين عليك ⏳" FontSize="11.5" Foreground="#B91C1C"/>
+                                <TextBlock x:Name="TxtPersonalRemainingEmps" Text="0 موظف" FontSize="17" FontWeight="Bold" Foreground="#991B1B"/>
+                            </StackPanel>
+                        </Border>
+                    </WrapPanel>
+
+                    <Button Grid.Column="1" x:Name="BtnEvaluatorQuickResume"
+                            Content="▶ إكمال التقييم الآن"
+                            Style="{StaticResource PrimaryButton}" Height="40" Padding="20,0" FontSize="14"
+                            VerticalAlignment="Center"
+                            Click="BtnEvaluatorQuickResume_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- 3. صندوق «تنبيهات تحتاج انتباهك» (للإدارة والمشرفين) -->
+            <Border x:Name="CardAttentionSection" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,8">
+                <StackPanel>
+                    <TextBlock x:Name="TxtAttentionHeader"
+                               Text="🔔 تنبيهات تحتاج انتباهك قبل اعتماد وصرف حوافز الشهر"
+                               FontSize="14.5" FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+
+                    <Border x:Name="BannerAllClear" Visibility="Collapsed"
+                            Background="#ECFDF5" BorderBrush="#6EE7B7" BorderThickness="1" CornerRadius="8" Padding="12,8">
+                        <TextBlock x:Name="TxtAllClearMessage"
+                                   Text="✔ جميع إعدادات الفئات والقوالب والتقييمات الشهرية مكتملة وسليمة 100% — الشهر جاهز للمراجعة والاعتماد."
+                                   FontSize="13" FontWeight="Bold" Foreground="#065F46" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <ItemsControl x:Name="ItemsAttentionAlerts">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{Binding BgHex}" BorderBrush="{Binding BorderHex}" BorderThickness="1"
+                                        CornerRadius="8" Padding="12,8" Margin="0,0,0,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0" Text="{Binding Icon}" FontSize="18" VerticalAlignment="Center" Margin="0,0,10,0"/>
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Bold" Foreground="{Binding TitleFgHex}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{Binding DescFgHex}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        </StackPanel>
+
+                                        <Button Grid.Column="2" Content="{Binding ActionButtonText}"
+                                                Style="{StaticResource SecondaryButton}" Height="31" Padding="12,0" FontSize="12"
+                                                VerticalAlignment="Center"
+                                                Click="BtnAlertAction_Click"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. القسم السفلي الرئيسي: جدول متابعة إنجاز المقيمين + مقارنة الفروع والفئات -->
+            <Grid MinHeight="410">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="ColMainProgress" Width="6.3*" MinWidth="420"/>
+                    <ColumnDefinition x:Name="ColDashboardSplitter" Width="Auto"/>
+                    <ColumnDefinition x:Name="ColSideComparison" Width="3.7*" MinWidth="270"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- البطاقة اليمنى (الأساسية): متابعة إنجاز المقيمين -->
+                <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="14,12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*" MinHeight="250"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- العنوان + زر نسخ المتأخرين للواتساب -->
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0">
+                                <TextBlock x:Name="TxtEvaluatorTableTitle"
+                                           Text="📊 متابعة إنجاز المقيمين للشهر (انقر مرتين على أي مقيم لفتح استمارته مباشرة)"
+                                           FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="TxtCopyDelayedFeedback"
+                                           Text="" FontSize="11.5" FontWeight="Bold" Foreground="#047857"
+                                           Visibility="Collapsed" Margin="0,2,0,0"/>
+                            </StackPanel>
+
+                            <Button Grid.Column="1" x:Name="BtnCopyDelayedWhatsApp"
+                                    Content="📋 نسخ قائمة المتأخرين (واتساب)"
+                                    Style="{StaticResource SecondaryButton}"
+                                    Background="#ECFDF5" BorderBrush="#6EE7B7" Foreground="#065F46" FontWeight="Bold"
+                                    Height="33" Padding="12,0" FontSize="12" VerticalAlignment="Top"
+                                    ToolTip="نسخ رسالة تذكير منسقة بأسماء المقيمين المتأخرين وعدد الموظفين المتبقين لإرسالها مباشرة عبر واتساب"
+                                    Click="BtnCopyDelayedWhatsApp_Click"/>
+                        </Grid>
+
+                        <!-- شريط التقدم العام للشهر -->
+                        <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,5">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" x:Name="TxtOverallProgressDetail"
+                                               Text="إجمالي التقدم في رصد الشهر: 0 من 0 موظف"
+                                               FontSize="12" FontWeight="Bold" Foreground="#1E293B"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtOverallProgressPercent"
+                                               Text="0%" FontSize="13" FontWeight="Bold" Foreground="#2563EB"/>
+                                </Grid>
+
+                                <ProgressBar x:Name="BarOverallEvaluatorProgress"
+                                             Minimum="0" Maximum="100" Value="0"
+                                             Height="11" Foreground="#2563EB" Background="#E2E8F0" BorderThickness="0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- أزرار فلترة حالات المقيمين + بحث سريع -->
+                        <WrapPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                            <Button x:Name="BtnFilterAllEvals" Content="الكل (0)"
+                                    Style="{StaticResource PrimaryButton}" Height="31" Padding="12,0" FontSize="12" Margin="0,0,6,4"
+                                    Click="BtnFilterAllEvals_Click"/>
+
+                            <Button x:Name="BtnFilterDelayedEvals" Content="⏳ المتأخرون / غير المكتملين (0)"
+                                    Style="{StaticResource SecondaryButton}" Height="31" Padding="12,0" FontSize="12" Margin="0,0,6,4"
+                                    Click="BtnFilterDelayedEvals_Click"/>
+
+                            <Button x:Name="BtnFilterCompletedEvals" Content="✔ المكتملون (0)"
+                                    Style="{StaticResource SecondaryButton}" Height="31" Padding="12,0" FontSize="12" Margin="0,0,10,4"
+                                    Click="BtnFilterCompletedEvals_Click"/>
+
+                            <Grid Width="235" Height="31" Margin="0,0,0,4">
+                                <TextBox x:Name="TxtSearchEvalRow"
+                                         Style="{StaticResource ModernTextBox}"
+                                         Height="31" FontSize="12.5"
+                                         Padding="28,0,8,0"
+                                         VerticalContentAlignment="Center"
+                                         ToolTip="ابحث باسم المقيم أو المجموعة أو المستخدم المسؤول..."
+                                         TextChanged="TxtSearchEvalRow_TextChanged"/>
+
+                                <TextBlock Text="🔍"
+                                           IsHitTestVisible="False"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Margin="8,0,0,0"
+                                           FontSize="12.5"
+                                           Opacity="0.75"/>
+
+                                <TextBlock x:Name="TxtSearchEvalPlaceholder"
+                                           Text="بحث باسم المقيم أو المسؤول..."
+                                           IsHitTestVisible="False"
+                                           VerticalAlignment="Center"
+                                           Margin="28,0,8,0"
+                                           FontSize="11.5"
+                                           Foreground="#94A3B8"/>
+                            </Grid>
+                        </WrapPanel>
+
+                        <!-- جدول المقيمين -->
+                        <DataGrid Grid.Row="3" x:Name="GridEvaluatorProgress"
+                                  IsReadOnly="True"
+                                  CanUserSortColumns="True"
+                                  SelectionMode="Single"
+                                  SelectionUnit="FullRow"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto"
+                                  MouseDoubleClick="GridEvaluatorProgress_MouseDoubleClick">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="م" Binding="{Binding RowNumber}" Width="42" MinWidth="40"/>
+
+                                <DataGridTextColumn Header="المقيم والمجموعة"
+                                                    Binding="{Binding EvaluatorWithGroupDisplay}"
+                                                    ElementStyle="{StaticResource WrappingCellTextStyle}"
+                                                    Width="*" MinWidth="165"/>
+
+                                <DataGridTextColumn x:Name="ColResponsibleUsers"
+                                                    Header="المستخدم المسؤول"
+                                                    Binding="{Binding AssignedUsersDisplay}"
+                                                    ElementStyle="{StaticResource WrappingCellTextStyle}"
+                                                    Width="145" MinWidth="120"/>
+
+                                <DataGridTemplateColumn Header="حالة الإنجاز" Width="175" MinWidth="155" SortMemberPath="StatusKind">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding StatusBgHex}" BorderBrush="{Binding StatusBorderHex}"
+                                                    BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="4,3"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding StatusBadgeText}"
+                                                           Foreground="{Binding StatusFgHex}"
+                                                           FontSize="11.5" FontWeight="Bold" TextAlignment="Center"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <DataGridTextColumn Header="المنجز"
+                                                    Binding="{Binding ProgressCountsDisplay}"
+                                                    Width="78" MinWidth="70"/>
+
+                                <DataGridTemplateColumn Header="متوسط المقيم" Width="95" MinWidth="85" SortMemberPath="AverageRawScore">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding AverageScoreDisplay}"
+                                                       Foreground="{Binding AverageScoreFgHex}"
+                                                       FontWeight="Bold" FontSize="12.5"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       ToolTip="متوسط درجات الموظفين المكتملين لدى هذا المقيم (⬆ يعني مرتفع جداً ≥ 98.5% | ⬇ يعني منخفض &lt; 75%)"/>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <DataGridTemplateColumn Header="إجراء سريع" Width="155" MinWidth="145">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2">
+                                                <Button Content="{Binding PrimaryActionText}"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        Height="28" Padding="10,0" FontSize="11.5"
+                                                        Background="#EFF6FF" BorderBrush="#93C5FD" Foreground="#1D4ED8" FontWeight="Bold"
+                                                        Click="BtnRowOpenScoreEntry_Click"/>
+
+                                                <Button Content="⚖"
+                                                        Style="{StaticResource SecondaryButton}"
+                                                        Height="28" Width="30" Padding="0" FontSize="12" Margin="5,0,0,0"
+                                                        ToolTip="فتح سجل هذا المقيم في شاشة (5. نسب الموازنة)"
+                                                        Visibility="{Binding DataContext.BalancingButtonVisibility, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        IsEnabled="{Binding CanOpenBalancing}"
+                                                        Click="BtnRowOpenBalancing_Click"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+
+                <!-- فاصل سحب مرن -->
+                <GridSplitter x:Name="SplitterDashboardCols" Grid.Column="1"
+                              Style="{StaticResource VerticalGridSplitterStyle}"
+                              ToolTip="اسحب لتوسيع أو تضييق قسم مقارنة الفروع والفئات"/>
+
+                <!-- البطاقة اليسرى: مقارنة بصرية خفيفة للفروع والفئات -->
+                <Border x:Name="CardSideComparison" Grid.Column="2" Style="{StaticResource CardStyle}" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="🏢 مقارنة أداء الفروع"
+                                   FontSize="14.5" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                        <ItemsControl x:Name="ItemsBranchComparison">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1"
+                                            CornerRadius="8" Padding="10,8" Margin="0,0,0,7">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="12.5" FontWeight="Bold" Foreground="#0F172A" TextWrapping="Wrap"/>
+                                                <Border Grid.Column="1" Background="{Binding BadgeBgHex}" CornerRadius="5" Padding="7,2">
+                                                    <TextBlock Text="{Binding RightStatText}" FontSize="11.5" FontWeight="Bold" Foreground="{Binding BadgeFgHex}"/>
+                                                </Border>
+                                            </Grid>
+
+                                            <Border Background="#E2E8F0" Height="8" CornerRadius="4" ClipToBounds="True" Margin="0,2,0,5">
+                                                <Border Background="{Binding BarHex}" CornerRadius="4" RenderTransformOrigin="0,0.5">
+                                                    <Border.RenderTransform>
+                                                        <ScaleTransform ScaleX="{Binding FillRatio}" ScaleY="1"/>
+                                                    </Border.RenderTransform>
+                                                </Border>
+                                            </Border>
+
+                                            <TextBlock Text="{Binding SubStatText}" FontSize="11" Foreground="#475569" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Separator Background="#E2E8F0" Margin="0,6,0,10"/>
+
+                        <TextBlock Text="🏷 ترتيب الفئات التزاماً وأداءً بالشهر"
+                                   FontSize="14" FontWeight="Bold"
+                                   Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8"/>
+
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="460" Padding="0,0,4,0">
+                            <ItemsControl x:Name="ItemsCategoryComparison">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1"
+                                                CornerRadius="7" Padding="10,6" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,3">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" Foreground="#1E293B" TextWrapping="Wrap"/>
+                                                    <Border Grid.Column="1" Background="{Binding BadgeBgHex}" CornerRadius="5" Padding="6,1">
+                                                        <TextBlock Text="{Binding RightStatText}" FontSize="11.5" FontWeight="Bold" Foreground="{Binding BadgeFgHex}"/>
+                                                    </Border>
+                                                </Grid>
+
+                                                <Border Background="#F1F5F9" Height="6" CornerRadius="3" ClipToBounds="True" Margin="0,1,0,4">
+                                                    <Border Background="{Binding BarHex}" CornerRadius="3" RenderTransformOrigin="0,0.5">
+                                                        <Border.RenderTransform>
+                                                            <ScaleTransform ScaleX="{Binding FillRatio}" ScaleY="1"/>
+                                                        </Border.RenderTransform>
+                                                    </Border>
+                                                </Border>
+
+                                                <TextBlock Text="{Binding SubStatText}" FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

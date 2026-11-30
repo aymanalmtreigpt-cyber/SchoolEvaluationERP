@@ -16,7 +16,7 @@ using SchoolEvaluationERP.Services;
 
 namespace SchoolEvaluationERP.Views
 {
-    public partial class TemplatesView : UserControl
+    public partial class TemplatesView : UserControl, IUnsavedChangesGuard
     {
         private readonly TemplateService _service = new();
         private readonly MonthlyPeriodConfigService _periodService = new();
@@ -28,8 +28,10 @@ namespace SchoolEvaluationERP.Views
         private bool _isInitializingPeriod;
         private int _searchRequestVersion;
         private bool _hasUnsavedChanges;
+        private bool _hasUnsavedExcelPasswordChanges;
 
-        public bool HasUnsavedChanges => _hasUnsavedChanges && IsCurrentDesignerEditable();
+        private bool HasUnsavedDesignerChanges => _hasUnsavedChanges && IsCurrentDesignerEditable();
+        public bool HasUnsavedChanges => HasUnsavedDesignerChanges || (_hasUnsavedExcelPasswordChanges && IsAdmin);
 
         private void MarkTemplateDirty()
         {
@@ -45,31 +47,53 @@ namespace SchoolEvaluationERP.Views
         private void UpdateSaveTemplateDirtyLabel()
         {
             if (BtnDesignerSaveTemplate == null) return;
-            BtnDesignerSaveTemplate.Content = HasUnsavedChanges
+            BtnDesignerSaveTemplate.Content = HasUnsavedDesignerChanges
                 ? "💾 حفظ واعتماد القالب بالكامل *"
                 : "💾 حفظ واعتماد القالب بالكامل";
         }
 
-        public bool ConfirmDiscardUnsavedChanges(string actionLabel = "مغادرة الصفحة")
+        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
         {
             if (!HasUnsavedChanges) return true;
 
-            var choice = MessageBox.Show(
-                $"⚠ تنبيه: توجد تعديلات غير محفوظة على قالب التقييم الحالي!\n\n" +
-                $"هل تريد تجاهل التعديلات غير المحفوظة والمتابعة ({actionLabel})؟\n" +
-                "• اضغط (لا) للبقاء والضغط على (💾 حفظ واعتماد القالب بالكامل) أولاً.\n" +
-                "• اضغط (نعم) لتجاهل التعديلات والمتابعة.",
-                "تعديلات غير محفوظة على القالب",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
+            string detail = HasUnsavedDesignerChanges
+                ? "توجد تعديلات غير محفوظة على قالب التقييم الحالي."
+                : "توجد كلمة سر معدلة لقوالب الإكسل لم يتم حفظها بعد.";
+
+            var choice = UnsavedChangesPromptHelper.ShowSaveDiscardCancelPrompt(
+                "تعديلات غير محفوظة — قوالب التقييم",
+                detail,
+                actionLabel);
 
             if (choice == MessageBoxResult.Yes)
             {
-                _hasUnsavedChanges = false;
-                UpdateSaveTemplateDirtyLabel();
+                if (_hasUnsavedExcelPasswordChanges && IsAdmin)
+                {
+                    if (!await SaveExcelPasswordCoreAsync(showSuccessDialog: false))
+                        return false;
+                }
+
+                if (HasUnsavedDesignerChanges)
+                {
+                    if (!await SaveDesignerTemplateCoreAsync(showSuccessDialog: false, reloadAfterSave: false))
+                        return false;
+                }
+
                 return true;
             }
+
+            if (choice == MessageBoxResult.No)
+            {
+                _hasUnsavedChanges = false;
+                _hasUnsavedExcelPasswordChanges = false;
+                UpdateSaveTemplateDirtyLabel();
+                if (IsAdmin)
+                {
+                    await LoadAdminExcelPasswordAsync();
+                }
+                return true;
+            }
+
             return false;
         }
 
@@ -98,6 +122,10 @@ namespace SchoolEvaluationERP.Views
         {
             Interval = TimeSpan.FromMilliseconds(240)
         };
+        private readonly System.Windows.Threading.DispatcherTimer _templateSearchDebounceTimer = new()
+        {
+            Interval = TimeSpan.FromMilliseconds(200)
+        };
 
         // مراجع البطاقات ورؤوس الجدول لتنفيذ أنيميشن المعاينة والانزلاق (FLIP) عند إعادة الترتيب
         private readonly Dictionary<int, Button> _criteriaCardButtons = new();
@@ -112,6 +140,7 @@ namespace SchoolEvaluationERP.Views
         private int _lastSelectedPeriodYear = DateTime.Now.Year;
         private int _lastSelectedPeriodMonth = DateTime.Now.Month;
         private bool _isSelectedPeriodLocked;
+        private DashboardNavigationRequest? _pendingNavRequest;
 
         private int SelectedTemplateYear => CmbTemplatePreviewYear?.SelectedItem is int y ? y : DateTime.Now.Year;
         private int SelectedTemplateMonth => CmbTemplatePreviewMonth?.SelectedValue is int m ? m : DateTime.Now.Month;
@@ -121,10 +150,16 @@ namespace SchoolEvaluationERP.Views
         private bool CanUpdate => AuthService.CurrentSession?.HasPermission("Templates", "update") == true;
         private bool CanDelete => AuthService.CurrentSession?.HasPermission("Templates", "delete") == true;
 
-        public TemplatesView()
+        public TemplatesView(DashboardNavigationRequest? navRequest = null)
         {
+            _pendingNavRequest = navRequest;
             InitializeComponent();
             _criteriaSingleClickTimer.Tick += CriteriaSingleClickTimer_Tick;
+            _templateSearchDebounceTimer.Tick += async (_, _) =>
+            {
+                _templateSearchDebounceTimer.Stop();
+                await RefreshSavedTemplatesGridAsync(syncSystemTemplates: false);
+            };
             PreviewKeyDown += TemplatesView_PreviewKeyDown;
 
             Loaded += async (_, _) =>
@@ -136,6 +171,18 @@ namespace SchoolEvaluationERP.Views
                 }
                 await InitializeTemplatePeriodSelectorsAsync();
                 await RefreshSavedTemplatesGridAsync();
+
+                if (_pendingNavRequest?.EvaluatorId is int targetEvalId && targetEvalId > 0 &&
+                    GridSavedTemplates.ItemsSource is IEnumerable<TemplateSummaryDto> tmplItems)
+                {
+                    var matched = tmplItems.FirstOrDefault(t => t.EvaluatorID == targetEvalId);
+                    if (matched != null)
+                    {
+                        GridSavedTemplates.SelectedItem = matched;
+                        GridSavedTemplates.ScrollIntoView(matched);
+                    }
+                }
+                _pendingNavRequest = null;
             };
         }
 
@@ -175,6 +222,7 @@ namespace SchoolEvaluationERP.Views
 
         private void UpdateExcelPasswordStatusHint(string pwd, bool isUnsavedEdit = false)
         {
+            _hasUnsavedExcelPasswordChanges = isUnsavedEdit;
             bool hasPassword = !string.IsNullOrWhiteSpace(pwd);
 
             if (PanelAdminExcelPassword != null)
@@ -253,9 +301,9 @@ namespace SchoolEvaluationERP.Views
             }
         }
 
-        private async void BtnSaveExcelPassword_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> SaveExcelPasswordCoreAsync(bool showSuccessDialog)
         {
-            if (!IsAdmin) return;
+            if (!IsAdmin) return false;
 
             string pwd = GetTypedExcelPassword();
             bool isSuccess;
@@ -272,14 +320,21 @@ namespace SchoolEvaluationERP.Views
 
             if (isSuccess)
             {
-                UpdateExcelPasswordStatusHint(pwd);
+                UpdateExcelPasswordStatusHint(pwd, isUnsavedEdit: false);
+                if (showSuccessDialog)
+                {
+                    MessageBox.Show(message, "كلمة سر قوالب الإكسل", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                return true;
             }
 
-            MessageBox.Show(
-                message,
-                isSuccess ? "كلمة سر قوالب الإكسل" : "تنبيه",
-                MessageBoxButton.OK,
-                isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            MessageBox.Show(message, "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        private async void BtnSaveExcelPassword_Click(object sender, RoutedEventArgs e)
+        {
+            await SaveExcelPasswordCoreAsync(showSuccessDialog: true);
         }
 
         private Task InitializeTemplatePeriodSelectorsAsync()
@@ -287,17 +342,23 @@ namespace SchoolEvaluationERP.Views
             _isInitializingPeriod = true;
 
             int currentYear = DateTime.Now.Year;
-            int currentMonth = DateTime.Now.Month;
+            int targetYear = _pendingNavRequest?.Year > 0 ? _pendingNavRequest.Year : currentYear;
+            int targetMonth = _pendingNavRequest?.Month is >= 1 and <= 12 ? _pendingNavRequest.Month : DateTime.Now.Month;
             var years = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
+            if (!years.Contains(targetYear))
+            {
+                years.Add(targetYear);
+                years.Sort();
+            }
 
             CmbTemplatePreviewYear.ItemsSource = years;
-            CmbTemplatePreviewYear.SelectedItem = currentYear;
+            CmbTemplatePreviewYear.SelectedItem = targetYear;
 
             CmbTemplatePreviewMonth.ItemsSource = MonthOptionItem.GetAllMonths();
-            CmbTemplatePreviewMonth.SelectedValue = currentMonth;
+            CmbTemplatePreviewMonth.SelectedValue = targetMonth;
 
-            _lastSelectedPeriodYear = currentYear;
-            _lastSelectedPeriodMonth = currentMonth;
+            _lastSelectedPeriodYear = targetYear;
+            _lastSelectedPeriodMonth = targetMonth;
 
             _isInitializingPeriod = false;
             return Task.CompletedTask;
@@ -307,13 +368,23 @@ namespace SchoolEvaluationERP.Views
         {
             if (_isInitializingPeriod || !IsLoaded) return;
 
-            if (!ConfirmDiscardUnsavedChanges("تغيير السنة أو الشهر"))
+            int nextY = SelectedTemplateYear;
+            int nextM = SelectedTemplateMonth;
+
+            if ((nextY != _lastSelectedPeriodYear || nextM != _lastSelectedPeriodMonth) && HasUnsavedDesignerChanges)
             {
                 _isInitializingPeriod = true;
                 CmbTemplatePreviewYear.SelectedItem = _lastSelectedPeriodYear;
                 CmbTemplatePreviewMonth.SelectedValue = _lastSelectedPeriodMonth;
                 _isInitializingPeriod = false;
-                return;
+
+                if (!await ConfirmSaveOrDiscardBeforeLeaveAsync("تغيير السنة أو الشهر"))
+                    return;
+
+                _isInitializingPeriod = true;
+                CmbTemplatePreviewYear.SelectedItem = nextY;
+                CmbTemplatePreviewMonth.SelectedValue = nextM;
+                _isInitializingPeriod = false;
             }
 
             _lastSelectedPeriodYear = SelectedTemplateYear;
@@ -377,7 +448,16 @@ namespace SchoolEvaluationERP.Views
 
         private async void TxtSearchTemplateEvaluator_TextChanged(object sender, TextChangedEventArgs e)
         {
-            await RefreshSavedTemplatesGridAsync(syncSystemTemplates: false);
+            if (!IsLoaded) return;
+            _templateSearchDebounceTimer.Stop();
+            if (string.IsNullOrWhiteSpace(TxtSearchTemplateEvaluator.Text))
+            {
+                await RefreshSavedTemplatesGridAsync(syncSystemTemplates: false);
+            }
+            else
+            {
+                _templateSearchDebounceTimer.Start();
+            }
         }
 
         private async void BtnResetTemplateSearch_Click(object sender, RoutedEventArgs e)
@@ -407,7 +487,7 @@ namespace SchoolEvaluationERP.Views
         {
             if (GridSavedTemplates.SelectedItem is TemplateSummaryDto selected)
             {
-                if (!ConfirmDiscardUnsavedChanges("فتح قالب آخر")) return;
+                if (HasUnsavedDesignerChanges && !await ConfirmSaveOrDiscardBeforeLeaveAsync("فتح قالب آخر")) return;
                 await LoadTemplateIntoDesignerAsync(selected.TemplateID, openInReadOnlyMode: true, switchToDesignerTab: true);
             }
         }
@@ -434,12 +514,12 @@ namespace SchoolEvaluationERP.Views
                     "شهر مغلق — قراءة فقط",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
-                if (!ConfirmDiscardUnsavedChanges("فتح قالب آخر")) return;
+                if (HasUnsavedDesignerChanges && !await ConfirmSaveOrDiscardBeforeLeaveAsync("فتح قالب آخر")) return;
                 await LoadTemplateIntoDesignerAsync(selected.TemplateID, openInReadOnlyMode: true, switchToDesignerTab: true);
                 return;
             }
 
-            if (!ConfirmDiscardUnsavedChanges("فتح قالب آخر للتعديل")) return;
+            if (HasUnsavedDesignerChanges && !await ConfirmSaveOrDiscardBeforeLeaveAsync("فتح قالب آخر للتعديل")) return;
             await LoadTemplateIntoDesignerAsync(selected.TemplateID, openInReadOnlyMode: false, switchToDesignerTab: true);
         }
 
@@ -471,7 +551,7 @@ namespace SchoolEvaluationERP.Views
 
         private async void BtnCreateNewTemplate_Click(object sender, RoutedEventArgs e)
         {
-            if (!ConfirmDiscardUnsavedChanges("إنشاء قالب جديد")) return;
+            if (HasUnsavedDesignerChanges && !await ConfirmSaveOrDiscardBeforeLeaveAsync("إنشاء قالب جديد")) return;
             if (!IsAdmin)
             {
                 MessageBox.Show("عذراً، إنشاء قوالب التقييم الجديدة مخصص لمدير النظام فقط.", "تنبيه صلاحيات", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -611,7 +691,18 @@ namespace SchoolEvaluationERP.Views
 
                 if (sfd.ShowDialog() == true)
                 {
-                    TemplateExcelExportService.GenerateAllEvaluatorsEmployeesExcel(evaluatorSheets, sfd.FileName);
+                    await MainWindow.ShowGlobalBusyAsync(
+                        "جاري استخراج كشف موظفي جميع المقيمين إلى Excel...",
+                        "يرجى الانتظار بينما يتم تجهيز وتنسيق أوراق المقيمين والموظفين...");
+                    try
+                    {
+                        string outPath = sfd.FileName;
+                        await Task.Run(() => TemplateExcelExportService.GenerateAllEvaluatorsEmployeesExcel(evaluatorSheets, outPath));
+                    }
+                    finally
+                    {
+                        MainWindow.HideGlobalBusy();
+                    }
 
                     int totalSheets = evaluatorSheets.Count;
                     var openNow = MessageBox.Show(
@@ -2913,9 +3004,10 @@ namespace SchoolEvaluationERP.Views
             await ActivateSheetInDesignerAsync(_currentTemplate.Sheets[0]);
         }
 
-        private async void BtnDesignerSaveTemplate_Click(object sender, RoutedEventArgs e)
+        private async Task<bool> SaveDesignerTemplateCoreAsync(bool showSuccessDialog, bool reloadAfterSave)
         {
-            if (_currentTemplate == null || _isReadOnlyViewMode) return;
+            if (_currentTemplate == null || _isReadOnlyViewMode)
+                return false;
 
             bool isSuccess;
             string message;
@@ -2930,31 +3022,47 @@ namespace SchoolEvaluationERP.Views
                 BtnDesignerSaveTemplate.IsEnabled = IsCurrentDesignerEditable();
             }
 
-            MessageBox.Show(message, isSuccess ? "تم حفظ القالب" : "تنبيه التحقق من شروط القالب", MessageBoxButton.OK, isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
-
             if (isSuccess && savedId > 0)
             {
                 _hasUnsavedChanges = false;
                 UpdateSaveTemplateDirtyLabel();
-                int? prevActiveCatId = _activeSheet?.TargetCategoryID;
-                string prevActiveSheetName = _activeSheet?.SheetName ?? string.Empty;
 
-                var reloaded = await _service.GetTemplateFullDetailsAsync(savedId, SelectedTemplateYear, SelectedTemplateMonth);
-                if (reloaded != null)
+                if (showSuccessDialog)
                 {
-                    _currentTemplate = reloaded;
-                    if (_currentTemplate.Sheets.Count > 0)
-                    {
-                        var sheetToFocus = _currentTemplate.Sheets.FirstOrDefault(s =>
-                                (prevActiveCatId.HasValue && s.TargetCategoryID == prevActiveCatId) ||
-                                (!string.IsNullOrEmpty(prevActiveSheetName) && string.Equals(s.SheetName, prevActiveSheetName, StringComparison.OrdinalIgnoreCase)))
-                            ?? _currentTemplate.Sheets[0];
-
-                        await ActivateSheetInDesignerAsync(sheetToFocus);
-                    }
+                    MessageBox.Show(message, "تم حفظ القالب", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
-                await RefreshSavedTemplatesGridAsync(syncSystemTemplates: false);
+
+                if (reloadAfterSave)
+                {
+                    int? prevActiveCatId = _activeSheet?.TargetCategoryID;
+                    string prevActiveSheetName = _activeSheet?.SheetName ?? string.Empty;
+
+                    var reloaded = await _service.GetTemplateFullDetailsAsync(savedId, SelectedTemplateYear, SelectedTemplateMonth);
+                    if (reloaded != null)
+                    {
+                        _currentTemplate = reloaded;
+                        if (_currentTemplate.Sheets.Count > 0)
+                        {
+                            var sheetToFocus = _currentTemplate.Sheets.FirstOrDefault(s =>
+                                    (prevActiveCatId.HasValue && s.TargetCategoryID == prevActiveCatId) ||
+                                    (!string.IsNullOrEmpty(prevActiveSheetName) && string.Equals(s.SheetName, prevActiveSheetName, StringComparison.OrdinalIgnoreCase)))
+                                ?? _currentTemplate.Sheets[0];
+
+                            await ActivateSheetInDesignerAsync(sheetToFocus);
+                        }
+                    }
+                    await RefreshSavedTemplatesGridAsync(syncSystemTemplates: false);
+                }
+                return true;
             }
+
+            MessageBox.Show(message, "تنبيه التحقق من شروط القالب", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        private async void BtnDesignerSaveTemplate_Click(object sender, RoutedEventArgs e)
+        {
+            await SaveDesignerTemplateCoreAsync(showSuccessDialog: true, reloadAfterSave: true);
         }
 
 
@@ -3056,14 +3164,20 @@ namespace SchoolEvaluationERP.Views
 
                 if (sfd.ShowDialog() == true)
                 {
+                    await MainWindow.ShowGlobalBusyAsync(
+                        $"جاري استخراج قالب التقييم لشهر ({monthName} {targetYear} م)...",
+                        "يرجى الانتظار بينما يتم توليد أوراق الإكسل وتطبيق قفل الحماية...");
                     try
                     {
-                        TemplateExcelExportService.GenerateTemplateExcel(
+                        string outPath = sfd.FileName;
+                        await Task.Run(() => TemplateExcelExportService.GenerateTemplateExcel(
                             model,
-                            sfd.FileName,
+                            outPath,
                             targetYear,
                             targetMonth,
-                            protectionPassword);
+                            protectionPassword));
+
+                        MainWindow.HideGlobalBusy();
 
                         var openNow = MessageBox.Show(
                             $"✔ تم استخراج قالب التقييم المحمي لشهر ({monthName} {targetYear} م) بنجاح في المسار:\n{sfd.FileName}\n\n" +
@@ -3084,6 +3198,7 @@ namespace SchoolEvaluationERP.Views
                     }
                     catch (Exception ex)
                     {
+                        MainWindow.HideGlobalBusy();
                         MessageBox.Show($"حدث خطأ أثناء توليد ملف الإكسل:\n{ex.Message}", "خطأ تصدير", MessageBoxButton.OK, MessageBoxImage.Error);
                     }
                 }
@@ -3104,6 +3219,9 @@ namespace SchoolEvaluationERP.Views
 
             BtnExportSelectedTemplateExcel.IsEnabled = false;
             BtnDesignerExportExcel.IsEnabled = false;
+            await MainWindow.ShowGlobalBusyAsync(
+                $"جاري استخراج قوالب جميع أشهر سنة ({targetYear} م) للمقيم ({evaluatorName})...",
+                "يتم تجهيز وحفظ 12 ملف إكسل محمي لكل شهر من شهور السنة...");
             try
             {
                 Directory.CreateDirectory(targetFolder);
@@ -3111,6 +3229,11 @@ namespace SchoolEvaluationERP.Views
 
                 for (int m = 1; m <= 12; m++)
                 {
+                    string mName = IncentiveCalculatorService.GetArabicMonthName(m);
+                    MainWindow.UpdateGlobalBusyText(
+                        $"جاري استخراج قوالب سنة ({targetYear} م) للمقيم ({evaluatorName})...",
+                        $"جاري توليد وحماية ملف شهر ({mName}) — ({m} من 12)...");
+
                     TemplateFullModel? monthModel;
                     if (preloadedSelectedMonthModel != null && m == targetMonth)
                     {
@@ -3128,19 +3251,21 @@ namespace SchoolEvaluationERP.Views
                     if (monthModel == null || monthModel.Sheets.Count == 0)
                         continue;
 
-                    string mName = IncentiveCalculatorService.GetArabicMonthName(m);
                     string fileName = $"{m:00}_قالب_تقييم_{mName}_{safeEvalName}.xlsx";
                     string filePath = Path.Combine(targetFolder, fileName);
+                    int capturedMonth = m;
 
-                    TemplateExcelExportService.GenerateTemplateExcel(
+                    await Task.Run(() => TemplateExcelExportService.GenerateTemplateExcel(
                         monthModel,
                         filePath,
                         targetYear,
-                        m,
-                        protectionPassword);
+                        capturedMonth,
+                        protectionPassword));
 
                     exportedCount++;
                 }
+
+                MainWindow.HideGlobalBusy();
 
                 if (exportedCount == 0)
                 {
@@ -3172,6 +3297,7 @@ namespace SchoolEvaluationERP.Views
             }
             finally
             {
+                MainWindow.HideGlobalBusy();
                 BtnExportSelectedTemplateExcel.IsEnabled = true;
                 BtnDesignerExportExcel.IsEnabled = _currentTemplate != null;
             }

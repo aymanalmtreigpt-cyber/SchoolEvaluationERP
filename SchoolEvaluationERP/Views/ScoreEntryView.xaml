@@ -15,9 +15,9 @@
                 </Grid.RowDefinitions>
 
                 <!-- 0: شريط اختيار القالب والفترة الشهرية + أزرار اتجاه الانتقال التلقائي (مرن بالكامل) -->
-                <Border Grid.Row="0" Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,8">
+                <Border Grid.Row="0" Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,6">
                     <StackPanel>
-                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
                             <StackPanel Margin="0,0,14,4" VerticalAlignment="Center">
                                 <TextBlock Text="إدخال التقييمات الشهرية للموظفين (مرة واحدة في الشهر — درجات صحيحة بدون كسور)"
                                            FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap"/>
@@ -43,38 +43,38 @@
                         </WrapPanel>
 
                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Bottom">
-                            <StackPanel Width="250" Margin="0,2,10,4">
+                            <StackPanel Width="255" Margin="0,2,10,2">
                                 <TextBlock Text="1. المقيم / قالب التقييم:" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbTemplate" Style="{StaticResource ModernComboBox}" Height="35"
+                                <ComboBox x:Name="CmbTemplate" Style="{StaticResource ModernComboBox}" Height="34"
                                           IsEditable="True" StaysOpenOnEdit="True"
                                           DisplayMemberPath="EvaluatorWithGroupDisplay" SelectedValuePath="TemplateID"
                                           SelectionChanged="CmbTemplate_SelectionChanged"/>
                             </StackPanel>
 
-                            <StackPanel Width="115" Margin="0,2,10,4">
+                            <StackPanel Width="115" Margin="0,2,10,2">
                                 <TextBlock Text="2. السنة:" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbYear" Style="{StaticResource ModernComboBox}" Height="35"
+                                <ComboBox x:Name="CmbYear" Style="{StaticResource ModernComboBox}" Height="34"
                                           SelectionChanged="PeriodFilter_SelectionChanged"/>
                             </StackPanel>
 
-                            <StackPanel Width="155" Margin="0,2,10,4">
+                            <StackPanel Width="155" Margin="0,2,10,2">
                                 <TextBlock Text="3. الشهر:" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,3"/>
-                                <ComboBox x:Name="CmbMonth" Style="{StaticResource ModernComboBox}" Height="35"
+                                <ComboBox x:Name="CmbMonth" Style="{StaticResource ModernComboBox}" Height="34"
                                           DisplayMemberPath="DisplayText" SelectedValuePath="MonthNumber"
                                           SelectionChanged="PeriodFilter_SelectionChanged"/>
                             </StackPanel>
 
                             <Button x:Name="BtnReloadWorkspace" Content="🔄 تحديث الاستمارة"
-                                    Style="{StaticResource SecondaryButton}" Height="35" Padding="14,0" VerticalAlignment="Bottom" Margin="0,2,0,4"
+                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="14,0" VerticalAlignment="Bottom" Margin="0,2,0,2"
                                     Click="BtnReloadWorkspace_Click"/>
                         </WrapPanel>
                     </StackPanel>
                 </Border>
 
-                <!-- 1: شريط حالة الاستمارة الشهرية وأزرار التعبئة السريعة واستيراد Excel والحفظ -->
-                <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,8">
+                <!-- 1: شريط حالة الاستمارة الشهرية وأزرار التعبئة السريعة واستيراد Excel والحفظ + شريط البحث البارز -->
+                <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,6">
                     <StackPanel>
-                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
                             <TextBlock x:Name="TxtWorkspaceHeader"
                                        Text="يرجى اختيار قالب المقيم لبدء إدخال الدرجات الشهرية"
                                        FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}"
@@ -97,49 +97,109 @@
 
                         <TextBlock x:Name="TxtWorkspaceHint"
                                    Text="💡 تلميح الإدخال السريع: بمجرد كتابة الدرجة ينتقل المؤشر تلقائياً للخلية التالية حسب الاتجاه المحدد."
-                                   FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                   FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,6"/>
 
                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="BtnUnlockSavedMonthEdit" Content="✏ تفعيل تعديل تقييم هذا الشهر"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
                                     Visibility="Collapsed"
                                     Click="BtnUnlockSavedMonthEdit_Click"/>
 
                             <Button x:Name="BtnSyncTemplateEmployees" Content="🔄 مزامنة الموظفين مع القالب"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
                                     Background="#EEF2FF" BorderBrush="#6366F1" Foreground="#3730A3" FontWeight="Bold"
                                     ToolTip="مقارنة جميع أوراق هذا الشهر مع أحدث نسخة من القالب لإضافة الموظفين الجدد أو إزالة من أُزيلوا من القالب"
                                     Visibility="Collapsed"
                                     Click="BtnSyncTemplateEmployees_Click"/>
 
                             <Button x:Name="BtnImportBulkMultiMonthExcel" Content="📦 سحب التقييمات المجمعة (أشهر 7-10 لكل المقيمين)"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
                                     Background="#FEF3C7" BorderBrush="#F59E0B" Foreground="#92400E" FontWeight="Bold"
                                     ToolTip="سحب درجات عدة أشهر (مثلاً 7 و 8 و 9 و 10) لجميع المقيمين والموظفين دفعة واحدة من ملف الإكسل المجمع"
                                     Click="BtnImportBulkMultiMonthExcel_Click"/>
 
                             <Button x:Name="BtnImportScoresExcel" Content="📥 استيراد الدرجات من Excel"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
                                     ToolTip="رفع ملف القالب المعبأ بالإكسل لتفريغ الدرجات تلقائياً في الجدول"
                                     Click="BtnImportScoresExcel_Click"/>
 
                             <Button x:Name="BtnFillFullMarksAll" Content="⚡ الدرجة الكاملة للورقة (100)"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
                                     Click="BtnFillFullMarksAll_Click"/>
 
                             <Button x:Name="BtnFillFullMarksSelected" Content="✔ الدرجة الكاملة للمحددين"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="12,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
                                     Click="BtnFillFullMarksSelected_Click"/>
 
                             <Button x:Name="BtnClearMarksZero" Content="🔄 إعادة تهيئة الورقة"
-                                    Style="{StaticResource SecondaryButton}" Height="34" Padding="10,0" Margin="0,0,8,4"
+                                    Style="{StaticResource SecondaryButton}" Height="33" Padding="10,0" Margin="0,0,8,4"
                                     ToolTip="مسح جميع الدرجات المدخلة في الورقة الحالية وإعادتها فارغة لإدخالها من جديد"
                                     Click="BtnClearMarksZero_Click"/>
 
                             <Button x:Name="BtnSaveMonthlyEvaluation" Content="💾 حفظ واعتماد تقييم الشهر"
-                                    Style="{StaticResource PrimaryButton}" Height="34" Padding="16,0" Margin="0,0,0,4"
+                                    Style="{StaticResource PrimaryButton}" Height="33" Padding="16,0" Margin="0,0,0,4"
                                     Click="BtnSaveMonthlyEvaluation_Click"/>
                         </WrapPanel>
+
+                        <!-- شريط البحث البارز مباشرة فوق جدول الموظفين (يبحث عبر جميع أوراق القالب) -->
+                        <Border Background="#EFF6FF" BorderBrush="#3B82F6" BorderThickness="1.5" CornerRadius="8" Padding="10,6" Margin="0,5,0,0">
+                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="#1D4ED8" CornerRadius="6" Padding="10,5" VerticalAlignment="Center" Margin="0,1,10,1">
+                                    <TextBlock Text="🔍 بحث عن موظف (في كل الأوراق)" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12.5"/>
+                                </Border>
+
+                                <Border Background="#FFFFFF" BorderBrush="#2563EB" BorderThickness="2" CornerRadius="6"
+                                        Width="355" Height="34" VerticalAlignment="Center" Margin="0,1,8,1">
+                                    <Grid>
+                                        <TextBlock Text="🔍" IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="9,0,0,0" FontSize="13.5"/>
+                                        <TextBox x:Name="TxtSearchEmployee"
+                                                 Background="Transparent" BorderThickness="0"
+                                                 FontSize="13.5" FontWeight="SemiBold" Foreground="#0F172A"
+                                                 VerticalContentAlignment="Center" Padding="28,0,58,0"
+                                                 ToolTip="اكتب اسم الموظف أو الفرع أو الوظيفة للبحث الفوري عبر جميع أوراق القالب (اختصار Ctrl+F)"
+                                                 TextChanged="TxtSearchEmployee_TextChanged"
+                                                 PreviewKeyDown="TxtSearchEmployee_PreviewKeyDown"/>
+                                        <TextBlock x:Name="TxtSearchEmployeePlaceholder"
+                                                   Text="اكتب اسم الموظف أو الفرع أو الوظيفة للبحث..."
+                                                   IsHitTestVisible="False" VerticalAlignment="Center" Margin="30,0,58,0"
+                                                   FontSize="12" FontWeight="Medium" Foreground="#64748B"/>
+                                        <Button x:Name="BtnClearEmployeeSearch"
+                                                Content="✕ مسح"
+                                                Height="24" Padding="7,0"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0"
+                                                Background="#FEE2E2" BorderBrush="#FCA5A5" BorderThickness="1"
+                                                Foreground="#B91C1C" FontWeight="Bold" FontSize="11"
+                                                Cursor="Hand" ToolTip="مسح البحث وإظهار جميع موظفي الورقة (Esc)"
+                                                Visibility="Collapsed"
+                                                Click="BtnClearEmployeeSearch_Click"/>
+                                    </Grid>
+                                </Border>
+
+                                <Button x:Name="BtnNextSearchMatch"
+                                        Content="⬇ النتيجة التالية"
+                                        Style="{StaticResource PrimaryButton}"
+                                        Height="32" Padding="12,0" FontSize="12" FontWeight="Bold"
+                                        VerticalAlignment="Center" Margin="0,1,8,1"
+                                        ToolTip="الانتقال إلى النتيجة المطابقة التالية عبر جميع أوراق القالب (Enter)"
+                                        Visibility="Collapsed"
+                                        Click="BtnNextSearchMatch_Click"/>
+
+                                <Border x:Name="BadgeSearchMatches"
+                                        Background="#FFFFFF" BorderBrush="#60A5FA" BorderThickness="1.5" CornerRadius="6"
+                                        Height="32" Padding="12,0" VerticalAlignment="Center" Margin="0,1,8,1"
+                                        Visibility="Collapsed">
+                                    <TextBlock x:Name="TxtSearchMatchesInfo"
+                                               Text=""
+                                               FontSize="12" FontWeight="Bold" Foreground="#1E40AF"
+                                               VerticalAlignment="Center"/>
+                                </Border>
+
+                                <Border Background="#DBEAFE" CornerRadius="5" Padding="8,4" VerticalAlignment="Center" Margin="0,1,0,1">
+                                    <TextBlock Text="⌨ اختصار: Ctrl + F  |  اضغط Enter للانتقال لخلية الدرجة"
+                                               FontSize="11.5" FontWeight="SemiBold" Foreground="#1E3A8A"/>
+                                </Border>
+                            </WrapPanel>
+                        </Border>
                     </StackPanel>
                 </Border>
 

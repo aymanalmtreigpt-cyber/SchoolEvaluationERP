@@ -101,7 +101,9 @@ namespace SchoolEvaluationERP.Services
                     var frozen = JsonSerializer.Deserialize<MonthlyFinalReportSummary>(closedRow.SnapshotJson);
                     if (frozen != null)
                     {
-                        var filteredRows = (frozen.Rows ?? new List<EmployeeMonthlyReportRowDto>()).AsEnumerable();
+                        var allFrozenRows = frozen.Rows ?? new List<EmployeeMonthlyReportRowDto>();
+                        bool hasAnyFrozenPayout = allFrozenRows.Any(r => r.FinalIncentiveAmount > 0m);
+                        var filteredRows = allFrozenRows.AsEnumerable();
 
                         if (filterBranchId.HasValue && filterBranchId.Value > 0)
                             filteredRows = filteredRows.Where(r => r.BranchID == filterBranchId.Value);
@@ -116,7 +118,6 @@ namespace SchoolEvaluationERP.Services
 
                         if (onlyDeservingIncentive)
                         {
-                            bool hasAnyFrozenPayout = (frozen.Rows ?? new List<EmployeeMonthlyReportRowDto>()).Any(r => r.FinalIncentiveAmount > 0m);
                             filteredRows = hasAnyFrozenPayout
                                 ? filteredRows.Where(r => r.HasIncentive && r.MonthlyEvaluationAverage > 80m && r.FinalIncentiveAmount > 0m)
                                 : filteredRows.Where(r => r.HasIncentive && r.MonthlyEvaluationAverage >= 81m);
@@ -131,6 +132,7 @@ namespace SchoolEvaluationERP.Services
 
                         frozen.Rows = finalFrozenList;
                         frozen.IsMonthLocked = true;
+                        frozen.HasAnyCategoryIncentiveConfigured = hasAnyFrozenPayout;
                         frozen.LockedAt = closedRow.LockedAt;
                         frozen.LockedByUserName = string.IsNullOrWhiteSpace(closedRow.LockedByUserName) ? "مدير النظام العام" : closedRow.LockedByUserName;
                         frozen.EffectiveConfigPeriodLabel = $"🔒 شهر معتمد ومغلق نهائياً بتاريخ {frozen.LockedAt?.ToString("yyyy-MM-dd hh:mm tt")} بواسطة ({frozen.LockedByUserName}) — القيد والأرقام مجمدة ومحمية بالكامل";
@@ -244,6 +246,7 @@ namespace SchoolEvaluationERP.Services
                 MinIncentiveAmount = minIncentiveAmount,
                 RoundToNearest50 = roundToNearest50,
                 IsMonthLocked = false,
+                HasAnyCategoryIncentiveConfigured = hasAnyCategoryIncentiveConfigured,
                 EffectiveConfigPeriodLabel = periodResolution.StatusBadgeText
             };
 
@@ -423,6 +426,68 @@ namespace SchoolEvaluationERP.Services
             return reportSummary;
         }
 
+        public static MonthlyFinalReportSummary FilterReportInMemory(
+            MonthlyFinalReportSummary fullReport,
+            int? filterBranchId,
+            int? filterCategoryId,
+            string searchQuery,
+            bool onlyDeservingIncentive,
+            bool onlyIncompleteEvaluations,
+            string? debitAccountTitle = null)
+        {
+            string cleanSearch = NormalizeArabicSearch(searchQuery);
+            string effectiveDebit = !fullReport.IsMonthLocked && !string.IsNullOrWhiteSpace(debitAccountTitle)
+                ? debitAccountTitle.Trim()
+                : fullReport.DebitAccountTitle;
+
+            IEnumerable<EmployeeMonthlyReportRowDto> query = fullReport.Rows;
+
+            if (filterBranchId.HasValue && filterBranchId.Value > 0)
+                query = query.Where(r => r.BranchID == filterBranchId.Value);
+
+            if (filterCategoryId.HasValue && filterCategoryId.Value > 0)
+                query = query.Where(r => r.CategoryID == filterCategoryId.Value);
+
+            if (!string.IsNullOrEmpty(cleanSearch))
+                query = query.Where(r => MatchesReportSearch(r, cleanSearch));
+
+            if (onlyDeservingIncentive)
+            {
+                query = fullReport.HasAnyCategoryIncentiveConfigured
+                    ? query.Where(r => r.HasIncentive && r.MonthlyEvaluationAverage > 80m && r.FinalIncentiveAmount > 0m)
+                    : query.Where(r => r.HasIncentive && r.MonthlyEvaluationAverage >= 81m);
+            }
+
+            if (onlyIncompleteEvaluations)
+                query = query.Where(r => !r.IsAllEvaluatorsCompleted);
+
+            var filteredList = query.ToList();
+            for (int i = 0; i < filteredList.Count; i++)
+            {
+                filteredList[i].RowNumber = i + 1;
+                if (!fullReport.IsMonthLocked)
+                {
+                    filteredList[i].DebitAccount = effectiveDebit;
+                }
+            }
+
+            return new MonthlyFinalReportSummary
+            {
+                Year = fullReport.Year,
+                Month = fullReport.Month,
+                DebitAccountTitle = effectiveDebit,
+                MaxIncentiveAmount = fullReport.MaxIncentiveAmount,
+                MinIncentiveAmount = fullReport.MinIncentiveAmount,
+                RoundToNearest50 = fullReport.RoundToNearest50,
+                IsMonthLocked = fullReport.IsMonthLocked,
+                HasAnyCategoryIncentiveConfigured = fullReport.HasAnyCategoryIncentiveConfigured,
+                LockedByUserName = fullReport.LockedByUserName,
+                LockedAt = fullReport.LockedAt,
+                EffectiveConfigPeriodLabel = fullReport.EffectiveConfigPeriodLabel,
+                Rows = filteredList
+            };
+        }
+
         public async Task<(bool IsSuccess, string Message)> LockMonthReportAsync(
             int year,
             int month,
@@ -434,11 +499,9 @@ namespace SchoolEvaluationERP.Services
             if (AuthService.CurrentSession == null)
                 return (false, "انتهت جلسة العمل، يرجى إعادة تسجيل الدخول.");
 
-            if (!AuthService.CurrentSession.IsAdmin &&
-                !AuthService.CurrentSession.HasPermission("FinalReport", "update") &&
-                !AuthService.CurrentSession.HasPermission("FinalReport", "insert"))
+            if (!AuthService.CurrentSession.IsAdmin)
             {
-                return (false, "عذراً، لا تملك صلاحية اعتماد وإغلاق التقرير الشهري.");
+                return (false, "اعتماد وإغلاق الشهر المالي نهائياً متاح لصلاحية (مدير النظام العام - Admin) فقط.");
             }
 
             var fullReport = await GenerateMonthlyReportAsync(
@@ -479,10 +542,16 @@ namespace SchoolEvaluationERP.Services
                 new { Year = year, Month = month, LockedBy = lockedBy, Json = snapshotJson });
 
             string mName = IncentiveCalculatorService.GetArabicMonthName(month);
+            var (autoBakOk, _) = await DatabaseBackupService.TryCreateClosedMonthServerBackupAsync(
+                _connectionString, year, month, lockedBy);
+            string autoBackupNote = autoBakOk
+                ? $"\n• 🛡 تم حفظ نسخة احتياطية أرشيفية دائمة لهذا الشهر على السيرفر داخل مجلد ({DatabaseBackupService.BuildMonthlyFolderName(year, month)})."
+                : string.Empty;
+
             return (true,
                 $"🔒 تم اعتماد وإغلاق شهر ({mName} {year} م) نهائياً بنجاح!\n" +
                 $"• إجمالي الموظفين المجمدين في القيد: {fullReport.TotalEmployeesCount} موظف\n" +
-                $"• إجمالي الحوافز المعتمدة للصرف: {fullReport.TotalIncentivePayout:N0} ريال\n" +
+                $"• إجمالي الحوافز المعتمدة للصرف: {fullReport.TotalIncentivePayout:N0} ريال{autoBackupNote}\n" +
                 "لن يتأثر هذا الشهر بأي تعديلات مستقبلية على المقيمين أو الفئات أو الموظفين.");
         }
 
