@@ -337,14 +337,14 @@ namespace SchoolEvaluationERP.Views
             await SaveExcelPasswordCoreAsync(showSuccessDialog: true);
         }
 
-        private Task InitializeTemplatePeriodSelectorsAsync()
+        private async Task InitializeTemplatePeriodSelectorsAsync()
         {
             _isInitializingPeriod = true;
 
             int currentYear = DateTime.Now.Year;
             int targetYear = _pendingNavRequest?.Year > 0 ? _pendingNavRequest.Year : currentYear;
             int targetMonth = _pendingNavRequest?.Month is >= 1 and <= 12 ? _pendingNavRequest.Month : DateTime.Now.Month;
-            var years = new List<int> { currentYear - 1, currentYear, currentYear + 1, currentYear + 2 };
+            var years = await new AnnualPerformanceReportService().GetAvailableReportYearsAsync();
             if (!years.Contains(targetYear))
             {
                 years.Add(targetYear);
@@ -361,7 +361,6 @@ namespace SchoolEvaluationERP.Views
             _lastSelectedPeriodMonth = targetMonth;
 
             _isInitializingPeriod = false;
-            return Task.CompletedTask;
         }
 
         private async void TemplatePeriodFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -444,6 +443,7 @@ namespace SchoolEvaluationERP.Views
             GridSavedTemplates.ItemsSource = list;
             string mName = IncentiveCalculatorService.GetArabicMonthName(m);
             TxtTemplatesCountBadge.Text = $"إجمالي القوالب الفعالة ({mName} {y}): {list.Count}";
+            UpdateRevertButtonsVisibility();
         }
 
         private async void TxtSearchTemplateEvaluator_TextChanged(object sender, TextChangedEventArgs e)
@@ -474,6 +474,8 @@ namespace SchoolEvaluationERP.Views
 
         private async void GridSavedTemplates_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            UpdateRevertButtonsVisibility();
+
             if (!_isReadOnlyViewMode && (MainTemplatesTabControl.SelectedItem == TabTemplateDesigner || HasUnsavedChanges))
                 return;
 
@@ -558,7 +560,9 @@ namespace SchoolEvaluationERP.Views
                 return;
             }
 
-            var evaluators = await _service.SearchEvaluatorsAsync();
+            var evaluators = await _service.SearchEvaluatorsAsync(
+                evalYear: SelectedTemplateYear,
+                evalMonth: SelectedTemplateMonth);
             if (evaluators.Count == 0)
             {
                 MessageBox.Show("يرجى إضافة مجموعات وأسماء المقيمين في (1. صفحة الأساسيات) أولاً قبل إنشاء قوالب التقييم.", "تنبيه خطوة سابقة", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -572,7 +576,7 @@ namespace SchoolEvaluationERP.Views
                 return;
             }
 
-            var evalDlg = new SelectEvaluatorDialog
+            var evalDlg = new SelectEvaluatorDialog(SelectedTemplateYear, SelectedTemplateMonth)
             {
                 Owner = Window.GetWindow(this)
             };
@@ -746,6 +750,84 @@ namespace SchoolEvaluationERP.Views
                 preloadedSelectedMonthModel: null);
         }
 
+        private void UpdateRevertButtonsVisibility()
+        {
+            bool canAct = CanUpdate || CanDelete;
+            if (BtnRevertSelectedTemplate != null)
+            {
+                bool showListBtn = canAct
+                    && GridSavedTemplates?.SelectedItems.Count == 1
+                    && GridSavedTemplates.SelectedItem is TemplateSummaryDto sel
+                    && sel.CanRevertToInherited;
+                BtnRevertSelectedTemplate.Visibility = showListBtn ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            if (BtnDesignerRevertToInherited != null)
+            {
+                bool showDesignerBtn = canAct
+                    && _currentTemplate != null
+                    && _currentTemplate.CanRevertToInherited;
+                BtnDesignerRevertToInherited.Visibility = showDesignerBtn ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private async Task RevertEvaluatorTemplateToInheritedAsync(int evaluatorId, string evaluatorName)
+        {
+            if (HasUnsavedDesignerChanges && !await ConfirmSaveOrDiscardBeforeLeaveAsync("التراجع إلى القالب الموروث"))
+                return;
+
+            int year = SelectedTemplateYear;
+            int month = SelectedTemplateMonth;
+            string monthLabel = $"{IncentiveCalculatorService.GetArabicMonthName(month)} {year} م";
+
+            var confirm = MessageBox.Show(
+                $"هل تريد إلغاء النسخة المخصصة لقالب المقيم ({evaluatorName}) في شهر ({monthLabel}) وإعادته ليرث تلقائياً من قالب الشهر السابق؟\n\n" +
+                "• لن تتأثر قوالب أو تقييمات الأشهر السابقة إطلاقاً.",
+                "تأكيد التراجع إلى القالب الموروث",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (confirm != MessageBoxResult.Yes)
+                return;
+
+            var (isSuccess, msg, inheritedTemplateId) = await _service.RevertMonthToInheritedTemplateAsync(evaluatorId, year, month);
+            await RefreshSavedTemplatesGridAsync(syncSystemTemplates: false);
+
+            if (isSuccess && _currentTemplate != null && _currentTemplate.EvaluatorID == evaluatorId)
+            {
+                if (inheritedTemplateId > 0)
+                {
+                    await LoadTemplateIntoDesignerAsync(inheritedTemplateId, openInReadOnlyMode: true, switchToDesignerTab: false);
+                }
+                else
+                {
+                    ResetDesignerToEmpty();
+                }
+            }
+
+            MessageBox.Show(
+                msg,
+                isSuccess ? "تم استعادة القالب الموروث" : "تنبيه",
+                MessageBoxButton.OK,
+                isSuccess ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+
+        private async void BtnRevertSelectedTemplate_Click(object sender, RoutedEventArgs e)
+        {
+            if (GridSavedTemplates.SelectedItem is not TemplateSummaryDto selected)
+                return;
+
+            await RevertEvaluatorTemplateToInheritedAsync(selected.EvaluatorID, selected.EvaluatorName);
+        }
+
+        private async void BtnDesignerRevertToInherited_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentTemplate == null)
+                return;
+
+            await RevertEvaluatorTemplateToInheritedAsync(_currentTemplate.EvaluatorID, _currentTemplate.EvaluatorName);
+        }
+
         private async void BtnDeleteSelectedTemplate_Click(object sender, RoutedEventArgs e)
         {
             var selectedList = GridSavedTemplates.SelectedItems.Cast<TemplateSummaryDto>().ToList();
@@ -755,19 +837,24 @@ namespace SchoolEvaluationERP.Views
                 return;
             }
 
+            string delMonthLabel = $"{IncentiveCalculatorService.GetArabicMonthName(SelectedTemplateMonth)} {SelectedTemplateYear} م";
             string confirmText = selectedList.Count == 1
-                ? $"هل أنت متأكد من حذف قالب المقيم ({selectedList[0].EvaluatorName} - {selectedList[0].VersionDisplay})؟"
-                : $"هل أنت متأكد من حذف ({selectedList.Count}) قوالب محددة دفعة واحدة؟";
+                ? $"هل أنت متأكد من حذف قالب المقيم ({selectedList[0].EvaluatorName}) من شهر ({delMonthLabel}) والأشهر التي تليه؟\n\n" +
+                  $"• لن يظهر قالب هذا المقيم في شهر ({delMonthLabel}) ولا في الأشهر اللاحقة، مع بقاء قوالب وتقييمات الأشهر السابقة محفوظة كما هي."
+                : $"هل أنت متأكد من حذف ({selectedList.Count}) قوالب محددة من شهر ({delMonthLabel}) والأشهر التي تليه؟";
 
             var confirm = MessageBox.Show(confirmText, "تأكيد الحذف", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (confirm != MessageBoxResult.Yes) return;
 
             int deletedCount = 0;
+            var failureMessages = new List<string>();
             string lastMessage = string.Empty;
+            int targetYear = SelectedTemplateYear;
+            int targetMonth = SelectedTemplateMonth;
 
             foreach (var item in selectedList)
             {
-                var (isSuccess, msg) = await _service.DeleteTemplateAsync(item.TemplateID);
+                var (isSuccess, msg) = await _service.DeleteTemplateAsync(item.TemplateID, targetYear, targetMonth);
                 lastMessage = msg;
                 if (isSuccess)
                 {
@@ -777,14 +864,35 @@ namespace SchoolEvaluationERP.Views
                         ResetDesignerToEmpty();
                     }
                 }
+                else
+                {
+                    failureMessages.Add($"• {item.EvaluatorName}: {msg}");
+                }
             }
 
             await RefreshSavedTemplatesGridAsync();
-            MessageBox.Show(
-                selectedList.Count == 1 ? lastMessage : $"تم حذف ({deletedCount}) من أصل ({selectedList.Count}) قوالب بنجاح.",
-                "نتيجة الحذف",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+
+            if (selectedList.Count == 1)
+            {
+                MessageBox.Show(
+                    lastMessage,
+                    deletedCount > 0 ? "نتيجة الحذف" : "لا يمكن حذف القالب",
+                    MessageBoxButton.OK,
+                    deletedCount > 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            else
+            {
+                string summary = $"تم حذف ({deletedCount}) من أصل ({selectedList.Count}) قوالب.";
+                if (failureMessages.Count > 0)
+                {
+                    summary += "\n\nالقوالب التي تعذر حذفها:\n" + string.Join("\n", failureMessages.Take(6));
+                }
+                MessageBox.Show(
+                    summary,
+                    deletedCount > 0 ? "نتيجة الحذف" : "تعذر الحذف",
+                    MessageBoxButton.OK,
+                    failureMessages.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
         }
 
         private void ResetDesignerToEmpty()
@@ -816,6 +924,7 @@ namespace SchoolEvaluationERP.Views
             BtnDesignerSaveTemplate.IsEnabled = false;
             BtnDesignerExportExcel.IsEnabled = false;
             BtnSwitchToEditMode.Visibility = Visibility.Collapsed;
+            UpdateRevertButtonsVisibility();
             StackInteractiveColumns.Children.Clear();
             StackSheetTabs.Children.Clear();
             GridSheetPreview.Columns.Clear();
@@ -857,6 +966,7 @@ namespace SchoolEvaluationERP.Views
             BtnDesignerSaveTemplate.Visibility = canEditNow ? Visibility.Visible : Visibility.Collapsed;
             BtnDesignerExportExcel.IsEnabled = true;
             BtnSwitchToEditMode.Visibility = (!canEditNow && hasRolePermission && !isMonthLocked) ? Visibility.Visible : Visibility.Collapsed;
+            UpdateRevertButtonsVisibility();
             TxtReadOnlyBadge.Text = isMonthLocked
                 ? "🔒 شهر معتمد ومغلق نهائياً — القالب للقراءة فقط"
                 : (hasRolePermission
@@ -3004,10 +3114,158 @@ namespace SchoolEvaluationERP.Views
             await ActivateSheetInDesignerAsync(_currentTemplate.Sheets[0]);
         }
 
+        private PastMonthTemplateSaveScope? PromptPastMonthSaveScopeChoice(
+            string monthLabel,
+            string evaluatorName,
+            TemplateSaveScopeImpactInfo impact)
+        {
+            PastMonthTemplateSaveScope? selectedChoice = null;
+
+            var dlg = new Window
+            {
+                Title = "نطاق تطبيق تعديل القالب على شهر سابق",
+                Width = 530,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = Window.GetWindow(this),
+                ResizeMode = ResizeMode.NoResize,
+                FlowDirection = FlowDirection.RightToLeft,
+                Background = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                FontFamily = new FontFamily("Segoe UI")
+            };
+
+            var root = new Border
+            {
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Margin = new Thickness(12),
+                Padding = new Thickness(18, 16, 18, 16)
+            };
+
+            var stack = new StackPanel();
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"حفظ تعديلات قالب ({evaluatorName}) — شهر {monthLabel}",
+                FontSize = 15.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"أنت تقوم بتعديل قالب في شهر سابق ({monthLabel}). كيف تود تطبيق هذا التعديل؟",
+                FontSize = 13,
+                Foreground = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            if (impact.ProtectedLaterMonthLabels.Count > 0)
+            {
+                string protText = string.Join(" ، ", impact.ProtectedLaterMonthLabels);
+                var protNote = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromRgb(255, 251, 235)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(252, 211, 77)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(0, 0, 0, 12)
+                };
+                protNote.Child = new TextBlock
+                {
+                    Text = $"🔒 ملاحظة أمان: الأشهر اللاحقة المغلقة أو المرصودة درجاتها ({protText}) محمية تلقائياً ولن تتأثر في جميع الأحوال.",
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(146, 64, 14)),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                stack.Children.Add(protNote);
+            }
+
+            var btnThisMonthOnly = new Button
+            {
+                Content = $"📌 تطبيق التعديل على شهر ({monthLabel}) فقط",
+                Style = TryFindResource("PrimaryButton") as Style,
+                Height = 38,
+                Margin = new Thickness(0, 0, 0, 8),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ToolTip = "يحفظ نسخة خاصة لهذا الشهر فقط وتبقى الأشهر التالية على قالبها الحالي دون تغيير"
+            };
+            btnThisMonthOnly.Click += (_, _) =>
+            {
+                selectedChoice = PastMonthTemplateSaveScope.ThisMonthOnly;
+                dlg.DialogResult = true;
+            };
+            stack.Children.Add(btnThisMonthOnly);
+
+            var btnOnwards = new Button
+            {
+                Content = $"⏩ تطبيق التعديل من شهر ({monthLabel}) وما بعده (للأشهر المفتوحة غير المرصودة)",
+                Style = TryFindResource("SecondaryButton") as Style,
+                Background = new SolidColorBrush(Color.FromRgb(238, 242, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(99, 102, 241)),
+                Foreground = new SolidColorBrush(Color.FromRgb(49, 46, 129)),
+                FontWeight = FontWeights.Bold,
+                Height = 38,
+                Margin = new Thickness(0, 0, 0, 10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                ToolTip = "يطبق هذا القالب على هذا الشهر وجميع الأشهر اللاحقة المفتوحة التي لم تُرصد درجاتها بعد"
+            };
+            btnOnwards.Click += (_, _) =>
+            {
+                selectedChoice = PastMonthTemplateSaveScope.ThisMonthAndOpenSubsequentMonths;
+                dlg.DialogResult = true;
+            };
+            stack.Children.Add(btnOnwards);
+
+            var btnCancel = new Button
+            {
+                Content = "إلغاء",
+                Style = TryFindResource("SecondaryButton") as Style,
+                Width = 100,
+                Height = 32,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            btnCancel.Click += (_, _) =>
+            {
+                selectedChoice = null;
+                dlg.DialogResult = false;
+            };
+            stack.Children.Add(btnCancel);
+
+            root.Child = stack;
+            dlg.Content = root;
+            dlg.ShowDialog();
+            return selectedChoice;
+        }
+
         private async Task<bool> SaveDesignerTemplateCoreAsync(bool showSuccessDialog, bool reloadAfterSave)
         {
             if (_currentTemplate == null || _isReadOnlyViewMode)
                 return false;
+
+            int saveYear = SelectedTemplateYear;
+            int saveMonth = SelectedTemplateMonth;
+            PastMonthTemplateSaveScope chosenScope = PastMonthTemplateSaveScope.ThisMonthOnly;
+
+            if (!_currentTemplate.IsSystemTemplate && _currentTemplate.TemplateID > 0)
+            {
+                var scopeImpact = await _service.InspectSaveScopeImpactAsync(_currentTemplate.EvaluatorID, saveYear, saveMonth);
+                if (scopeImpact.IsPastMonth && scopeImpact.HasAnyOpenEditableLaterMonths)
+                {
+                    string mLabel = $"{IncentiveCalculatorService.GetArabicMonthName(saveMonth)} {saveYear} م";
+                    var picked = PromptPastMonthSaveScopeChoice(mLabel, _currentTemplate.EvaluatorName, scopeImpact);
+                    if (!picked.HasValue)
+                        return false;
+
+                    chosenScope = picked.Value;
+                }
+            }
 
             bool isSuccess;
             string message;
@@ -3015,7 +3273,7 @@ namespace SchoolEvaluationERP.Views
             BtnDesignerSaveTemplate.IsEnabled = false;
             try
             {
-                (isSuccess, message, savedId) = await _service.SaveTemplateAsync(_currentTemplate, SelectedTemplateYear, SelectedTemplateMonth);
+                (isSuccess, message, savedId) = await _service.SaveTemplateAsync(_currentTemplate, saveYear, saveMonth, chosenScope);
             }
             finally
             {

@@ -141,16 +141,12 @@ namespace SchoolEvaluationERP.Services
                         NamesDisplay: string.Join("، ", g.Select(u => (string)u.FullName))
                     ));
 
-            // حل رقم القالب الفعلي لكل مقيم في الشهر المحدد
-            var resolvedTemplateByEval = new Dictionary<int, int>();
-            foreach (var ev in allActiveEvaluators)
-            {
-                var res = await TemplateService.ResolveEffectiveTemplateIdForMonthAsync(conn, ev.EvaluatorID, year, month);
-                if (res.TemplateID > 0)
-                {
-                    resolvedTemplateByEval[ev.EvaluatorID] = res.TemplateID;
-                }
-            }
+            // حل رقم القالب الفعلي لكل مقيم في الشهر المحدد باستعلام دفعي واحد عبر الشبكة
+            var resolvedMap = await TemplateService.ResolveEffectiveTemplatesMapForMonthAsync(
+                conn, year, month, allActiveEvaluators.Select(e => e.EvaluatorID));
+            var resolvedTemplateByEval = resolvedMap
+                .Where(kv => kv.Value.TemplateID > 0)
+                .ToDictionary(kv => kv.Key, kv => kv.Value.TemplateID);
 
             // 3. الموظفون المستمرون الفعليون وإسناداتهم وأوزان الفئات للشهر المحدد
             var rawActiveEmps = (await conn.QueryAsync<dynamic>(@"
@@ -190,12 +186,17 @@ namespace SchoolEvaluationERP.Services
                 .GroupBy(x => (int)x.GroupID)
                 .ToDictionary(g => g.Key, g => g.Select(x => (int)x.EmployeeID).ToHashSet());
 
-            var tmplExcludedByEval = (await conn.QueryAsync<dynamic>("SELECT EvaluatorID, EmployeeID FROM dbo.TemplateExcludedEmployees"))
-                .GroupBy(x => (int)x.EvaluatorID)
-                .ToDictionary(g => g.Key, g => g.Select(x => (int)x.EmployeeID).ToHashSet());
+            var resolvedTemplateIds = resolvedTemplateByEval.Values.Distinct().ToList();
+
+            var tmplExcludedByTemplateId = resolvedTemplateIds.Count > 0
+                ? (await conn.QueryAsync<dynamic>(
+                    "SELECT TemplateID, EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID IN @TIDs",
+                    new { TIDs = resolvedTemplateIds }))
+                    .GroupBy(x => (int)x.TemplateID)
+                    .ToDictionary(g => g.Key, g => g.Select(x => (int)x.EmployeeID).ToHashSet())
+                : new Dictionary<int, HashSet<int>>();
 
             // أوراق وموظفو القوالب الفعالة لحساب إجمالي الموظفين المطلوبين بدقة في القوالب التي لم يُحفظ لها سجل بعد
-            var resolvedTemplateIds = resolvedTemplateByEval.Values.Distinct().ToList();
             var sheetsByTemplate = new Dictionary<int, List<SheetTargetRow>>();
             var sheetSavedEmpsByTemplate = new Dictionary<int, HashSet<int>>();
 
@@ -316,7 +317,7 @@ namespace SchoolEvaluationERP.Services
                     {
                         assignedEmpIdsByEval.TryGetValue(ev.EvaluatorID, out var assignedIds);
                         assignedIds ??= new HashSet<int>();
-                        tmplExcludedByEval.TryGetValue(ev.EvaluatorID, out var exclIds);
+                        tmplExcludedByTemplateId.TryGetValue(templateId, out var exclIds);
                         exclIds ??= new HashSet<int>();
                         sheetsByTemplate.TryGetValue(templateId, out var tSheets);
                         tSheets ??= new List<SheetTargetRow>();

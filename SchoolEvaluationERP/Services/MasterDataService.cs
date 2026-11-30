@@ -1279,17 +1279,25 @@ namespace SchoolEvaluationERP.Services
                 .GroupBy(x => x.EmployeeID)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
-            var activeTemplateSheets = (await conn.QueryAsync<dynamic>(@"
-                SELECT t.EvaluatorID, ts.TargetCategoryID, ts.TargetBranchID, ISNULL(eg.IsSystemGroup, 0) AS IsSystemGroup
-                FROM dbo.Templates t
-                INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
-                LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
-                INNER JOIN dbo.TemplateSheets ts ON ts.TemplateID = t.TemplateID
-                WHERE t.IsCurrentVersion = 1 AND t.IsDeleted = 0")).ToList();
+            var resolvedTemplatesMap = await TemplateService.ResolveEffectiveTemplatesMapForMonthAsync(conn, year, month);
+            var effTemplateIds = resolvedTemplatesMap.Values.Where(v => v.TemplateID > 0).Select(v => v.TemplateID).Distinct().ToList();
 
-            var empExcludedFromTemplate = (await conn.QueryAsync<dynamic>(
-                "SELECT EvaluatorID, EmployeeID FROM dbo.TemplateExcludedEmployees"))
-                .Select(x => ((int)x.EvaluatorID, (int)x.EmployeeID)).ToHashSet();
+            var activeTemplateSheets = effTemplateIds.Count > 0
+                ? (await conn.QueryAsync<dynamic>(@"
+                    SELECT t.EvaluatorID, t.TemplateID, ts.TargetCategoryID, ts.TargetBranchID, ISNULL(eg.IsSystemGroup, 0) AS IsSystemGroup
+                    FROM dbo.Templates t
+                    INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
+                    LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
+                    INNER JOIN dbo.TemplateSheets ts ON ts.TemplateID = t.TemplateID
+                    WHERE t.TemplateID IN @TIDs AND t.IsDeleted = 0", new { TIDs = effTemplateIds })).ToList()
+                : new List<dynamic>();
+
+            var empExcludedByTemplate = effTemplateIds.Count > 0
+                ? (await conn.QueryAsync<dynamic>(
+                    "SELECT TemplateID, EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID IN @TIDs",
+                    new { TIDs = effTemplateIds }))
+                    .Select(x => ((int)x.TemplateID, (int)x.EmployeeID)).ToHashSet()
+                : new HashSet<(int, int)>();
 
             var activeTemplatesByEval = activeTemplateSheets
                 .GroupBy(x => (int)x.EvaluatorID)
@@ -1356,7 +1364,8 @@ namespace SchoolEvaluationERP.Services
                 var missingNames = new List<string>();
                 foreach (var req in requiredEvalList)
                 {
-                    if (empExcludedFromTemplate.Contains((req.EvalId, emp.EmployeeID)))
+                    int effTid = resolvedTemplatesMap.TryGetValue(req.EvalId, out var rm) ? rm.TemplateID : 0;
+                    if (effTid > 0 && empExcludedByTemplate.Contains((effTid, emp.EmployeeID)))
                         continue;
 
                     if (!activeTemplatesByEval.TryGetValue(req.EvalId, out var sheetsForEval))

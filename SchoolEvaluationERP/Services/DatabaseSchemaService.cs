@@ -302,6 +302,16 @@ namespace SchoolEvaluationERP.Services
                     );
                 END
 
+                IF OBJECT_ID('dbo.TemplateVersionExcludedEmployees', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.TemplateVersionExcludedEmployees (
+                        TemplateVerExcludedID INT IDENTITY(1,1) PRIMARY KEY,
+                        TemplateID INT NOT NULL,
+                        EmployeeID INT NOT NULL,
+                        CONSTRAINT UQ_TmplVerExcl_Tmpl_Emp UNIQUE (TemplateID, EmployeeID)
+                    );
+                END
+
                 IF OBJECT_ID('dbo.TemplateAssignedUsers', 'U') IS NULL
                 BEGIN
                     CREATE TABLE dbo.TemplateAssignedUsers (
@@ -761,6 +771,16 @@ namespace SchoolEvaluationERP.Services
                     );
                 END
 
+                IF OBJECT_ID('dbo.TemplateVersionExcludedEmployees', 'U') IS NULL
+                BEGIN
+                    CREATE TABLE dbo.TemplateVersionExcludedEmployees (
+                        TemplateVerExcludedID INT IDENTITY(1,1) PRIMARY KEY,
+                        TemplateID INT NOT NULL,
+                        EmployeeID INT NOT NULL,
+                        CONSTRAINT UQ_TmplVerExcl_Tmpl_Emp UNIQUE (TemplateID, EmployeeID)
+                    );
+                END
+
                 IF OBJECT_ID('dbo.TemplateAssignedUsers', 'U') IS NULL
                 BEGIN
                     CREATE TABLE dbo.TemplateAssignedUsers (
@@ -950,6 +970,30 @@ namespace SchoolEvaluationERP.Services
                     SELECT @SeedYear, @SeedMonth, EmployeeID, CategoryID, HasIncentive, IsContinuing, SYSDATETIME()
                     FROM dbo.Employees
                     WHERE IsActive = 1;
+                END
+
+                -- الترحيل لمرة واحدة لاستثناءات الموظفين من الجدول العام إلى جدول النسخ المستقل لكل قالب (دون المساس بالقوالب السابقة التي كان الموظف مدرجاً في أوراقها)
+                IF NOT EXISTS (SELECT 1 FROM dbo.SystemSettings WHERE SettingKey = N'Migrated_TmplVerExcl_V1')
+                BEGIN
+                    INSERT INTO dbo.TemplateVersionExcludedEmployees (TemplateID, EmployeeID)
+                    SELECT DISTINCT t.TemplateID, tee.EmployeeID
+                    FROM dbo.TemplateExcludedEmployees tee
+                    INNER JOIN dbo.Templates t ON t.EvaluatorID = tee.EvaluatorID
+                    WHERE t.IsDeleted = 0
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM dbo.SheetEmployees se
+                          INNER JOIN dbo.TemplateSheets ts ON se.SheetID = ts.SheetID
+                          WHERE ts.TemplateID = t.TemplateID AND se.EmployeeID = tee.EmployeeID
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM dbo.TemplateVersionExcludedEmployees tve
+                          WHERE tve.TemplateID = t.TemplateID AND tve.EmployeeID = tee.EmployeeID
+                      );
+
+                    INSERT INTO dbo.SystemSettings (SettingKey, SettingValue, UpdatedAt)
+                    VALUES (N'Migrated_TmplVerExcl_V1', N'1', SYSDATETIME());
                 END
             ");
         }

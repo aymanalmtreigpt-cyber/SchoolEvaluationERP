@@ -70,17 +70,20 @@ namespace SchoolEvaluationERP.Services
             int currentUserId = AuthService.CurrentSession?.UserID ?? 0;
 
             var candidateEvaluators = (await conn.QueryAsync<int>(@"
-                SELECT DISTINCT t.EvaluatorID
-                FROM dbo.Templates t
-                INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
+                SELECT ev.EvaluatorID
+                FROM dbo.Evaluators ev
                 LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
-                WHERE t.IsCurrentVersion = 1 AND t.IsDeleted = 0 AND ev.IsActive = 1
+                WHERE ev.IsActive = 1
+                  AND EXISTS (
+                      SELECT 1 FROM dbo.Templates t
+                      WHERE t.EvaluatorID = ev.EvaluatorID AND t.IsDeleted = 0
+                  )
                   AND (@Search = '' OR ev.EvaluatorName LIKE @Pattern OR eg.GroupName LIKE @Pattern)
                   AND (
                         @IsAdmin = 1
                         OR EXISTS (
                             SELECT 1 FROM dbo.TemplateAssignedUsers tau
-                            WHERE tau.EvaluatorID = t.EvaluatorID AND tau.UserID = @CurrentUserID
+                            WHERE tau.EvaluatorID = ev.EvaluatorID AND tau.UserID = @CurrentUserID
                         )
                       )", new
             {
@@ -91,19 +94,27 @@ namespace SchoolEvaluationERP.Services
             })).ToList();
 
             var resolvedTemplateIds = new List<int>();
-            if (evalYear.HasValue && evalMonth.HasValue)
+            if (evalYear.HasValue && evalMonth.HasValue && candidateEvaluators.Count > 0)
             {
-                foreach (int evId in candidateEvaluators)
-                {
-                    var res = await TemplateService.ResolveEffectiveTemplateIdForMonthAsync(conn, evId, evalYear.Value, evalMonth.Value);
-                    if (res.TemplateID > 0) resolvedTemplateIds.Add(res.TemplateID);
-                }
+                var resolvedMap = await TemplateService.ResolveEffectiveTemplatesMapForMonthAsync(
+                    conn, evalYear.Value, evalMonth.Value, candidateEvaluators);
+                resolvedTemplateIds = resolvedMap.Values
+                    .Where(v => v.TemplateID > 0)
+                    .Select(v => v.TemplateID)
+                    .Distinct()
+                    .ToList();
             }
             else if (candidateEvaluators.Count > 0)
             {
                 resolvedTemplateIds = (await conn.QueryAsync<int>(@"
-                    SELECT TemplateID FROM dbo.Templates
-                    WHERE IsCurrentVersion = 1 AND IsDeleted = 0 AND EvaluatorID IN @EvalIDs",
+                    SELECT t.TemplateID
+                    FROM (
+                        SELECT TemplateID,
+                               ROW_NUMBER() OVER (PARTITION BY EvaluatorID ORDER BY IsCurrentVersion DESC, VersionNumber DESC, TemplateID DESC) AS rn
+                        FROM dbo.Templates
+                        WHERE IsDeleted = 0 AND EvaluatorID IN @EvalIDs
+                    ) t
+                    WHERE t.rn = 1",
                     new { EvalIDs = candidateEvaluators })).ToList();
             }
 
@@ -204,11 +215,15 @@ namespace SchoolEvaluationERP.Services
                 new { ID = templateId });
 
             int effectiveTemplateId = templateId;
+            bool isOwnMonthTemplate = false;
             if (baseEvaluatorId.HasValue && baseEvaluatorId.Value > 0)
             {
                 var monthRes = await TemplateService.ResolveEffectiveTemplateIdForMonthAsync(conn, baseEvaluatorId.Value, year, month);
                 if (monthRes.TemplateID > 0)
+                {
                     effectiveTemplateId = monthRes.TemplateID;
+                    isOwnMonthTemplate = monthRes.IsOwnMonthVersion;
+                }
             }
             templateId = effectiveTemplateId;
 
@@ -237,7 +252,8 @@ namespace SchoolEvaluationERP.Services
 
             var (isLocked, lockedBy, _) = await MonthlyPeriodConfigService.GetMonthLockStatusAsync(conn, year, month);
 
-            if (!isCountBased && !isLocked)
+            // لا نعدل القالب في قاعدة البيانات إلا إذا كان نسخة مخصصة لهذا الشهر نفسه ولم تُدخل له أي تقييمات بعد (حماية تامة للقالب الموروث)
+            if (!isCountBased && !isLocked && isOwnMonthTemplate)
             {
                 int linkedEvals = await conn.ExecuteScalarAsync<int>(
                     "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE TemplateID = @TID",
@@ -327,8 +343,8 @@ namespace SchoolEvaluationERP.Services
             else
             {
                 excludedEmpIds = (await conn.QueryAsync<int>(
-                    "SELECT EmployeeID FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
-                    new { EvalID = evaluatorId })).ToHashSet();
+                    "SELECT EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @TID",
+                    new { TID = templateId })).ToHashSet();
                 eligibleEmpIds = contEmpMap.Values
                     .Where(e => assignedToEval.Contains(e.EmployeeID) && !excludedEmpIds.Contains(e.EmployeeID))
                     .Select(e => e.EmployeeID).ToHashSet();
@@ -1108,6 +1124,89 @@ namespace SchoolEvaluationERP.Services
             {
                 await tx.RollbackAsync();
                 return (false, $"حدث خطأ أثناء حفظ التقييم الشهري: {ex.Message}", 0);
+            }
+        }
+
+        public async Task<(bool IsSuccess, string Message)> DeleteMonthlyEvaluationRecordAsync(int recordId)
+        {
+            if (AuthService.CurrentSession == null)
+                return (false, "انتهت جلسة العمل، يرجى إعادة تسجيل الدخول.");
+
+            if (!AuthService.CurrentSession.IsAdmin)
+                return (false, "عذراً، حذف تقييمات الشهر المحفوظة مخصص لحساب مدير النظام العام (Admin) فقط.");
+
+            if (recordId <= 0)
+                return (false, "لا يوجد سجل تقييم محفوظ لهذا الشهر لحذفه.");
+
+            using var conn = await OpenReadyConnectionAsync();
+
+            var rec = await conn.QueryFirstOrDefaultAsync<dynamic>(@"
+                SELECT RecordID, TemplateID, EvaluatorID, EvalYear, EvalMonth,
+                       ISNULL(SnapshotEvaluatorName, N'') AS SnapshotEvaluatorName
+                FROM dbo.EvaluationRecords
+                WHERE RecordID = @RecordID",
+                new { RecordID = recordId });
+
+            if (rec == null)
+                return (false, "سجل التقييم المراد حذفه غير موجود أو تم حذفه مسبقاً.");
+
+            int evalYear = (int)rec.EvalYear;
+            int evalMonth = (int)rec.EvalMonth;
+            int evaluatorId = (int)rec.EvaluatorID;
+            int templateId = (int)rec.TemplateID;
+            string arMonth = IncentiveCalculatorService.GetArabicMonthName(evalMonth);
+
+            var (isLocked, lockedBy, _) = await MonthlyPeriodConfigService.GetMonthLockStatusAsync(conn, evalYear, evalMonth);
+            if (isLocked)
+            {
+                return (false,
+                    $"عذراً، لا يمكن حذف تقييمات شهر ({arMonth} {evalYear} م) لأن الشهر معتمد ومغلق نهائياً بواسطة ({lockedBy}).");
+            }
+
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                var matchingRecordIds = (await conn.QueryAsync<int>(@"
+                    SELECT er.RecordID
+                    FROM dbo.EvaluationRecords er
+                    LEFT JOIN dbo.Templates t ON er.TemplateID = t.TemplateID
+                    WHERE er.RecordID = @RecordID
+                       OR (
+                           er.EvalYear = @Y AND er.EvalMonth = @M
+                           AND (
+                               er.EvaluatorID = @EvalID
+                               OR er.TemplateID = @TemplateID
+                               OR (
+                                   t.TemplateGroupGuid IS NOT NULL
+                                   AND t.TemplateGroupGuid = (SELECT TemplateGroupGuid FROM dbo.Templates WHERE TemplateID = @TemplateID)
+                               )
+                           )
+                       )",
+                    new { RecordID = recordId, Y = evalYear, M = evalMonth, EvalID = evaluatorId, TemplateID = templateId }, tx)).Distinct().ToList();
+
+                if (matchingRecordIds.Count > 0)
+                {
+                    await conn.ExecuteAsync(
+                        "DELETE FROM dbo.EvaluationEmployeeAdjustments WHERE RecordID IN @Ids",
+                        new { Ids = matchingRecordIds }, tx);
+
+                    await conn.ExecuteAsync(
+                        "DELETE FROM dbo.EvaluationScores WHERE RecordID IN @Ids",
+                        new { Ids = matchingRecordIds }, tx);
+
+                    await conn.ExecuteAsync(
+                        "DELETE FROM dbo.EvaluationRecords WHERE RecordID IN @Ids",
+                        new { Ids = matchingRecordIds }, tx);
+                }
+
+                await tx.CommitAsync();
+                return (true,
+                    $"✔ تم حذف تقييمات شهر ({arMonth} {evalYear} م) وإزالة السجل من الأرشيف بنجاح؛ عاد القالب الآن إلى حالة (شهر جديد متاح للإدخال).");
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return (false, $"تعذر حذف تقييمات الشهر: {ex.Message}");
             }
         }
 

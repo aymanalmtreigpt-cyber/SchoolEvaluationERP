@@ -41,6 +41,14 @@
                                         Style="{StaticResource SecondaryButton}" Height="36" Margin="0,0,8,6"
                                         Click="BtnExportSelectedTemplateExcel_Click"/>
 
+                                <Button x:Name="BtnRevertSelectedTemplate"
+                                        Content="↩ التراجع إلى القالب الموروث"
+                                        Style="{StaticResource SecondaryButton}"
+                                        Background="#EEF2FF" BorderBrush="#6366F1" Foreground="#3730A3" FontWeight="Bold"
+                                        Height="36" Padding="14,0" Margin="0,0,8,6"
+                                        ToolTip="إلغاء النسخة المخصصة لهذا الشهر المفتوح وإعادة القالب ليرث تلقائياً من الشهر السابق"
+                                        Visibility="Collapsed"
+                                        Click="BtnRevertSelectedTemplate_Click"/>
 
                                 <Button x:Name="BtnDeleteSelectedTemplate" Content="🗑 حذف المحدد"
                                         Style="{StaticResource DangerButton}" Height="36" Padding="14,0" Margin="0,0,0,6"
@@ -170,7 +178,27 @@
                                 <DataGridTextColumn Header="الأوراق" Binding="{Binding SheetsCount}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="75" MinWidth="70"/>
                                 <DataGridTextColumn Header="الموظفون المستمرون" Binding="{Binding TotalEmployeesCount}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="135" MinWidth="125"/>
                                 <DataGridTextColumn Header="تفاصيل الأوراق والفئات والفروع" Binding="{Binding SheetsSummary}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="*" MinWidth="300"/>
-                                <DataGridTextColumn Header="حالة الارتباط والأمان" Binding="{Binding StatusDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="210" MinWidth="185"/>
+                                <DataGridTemplateColumn Header="حالة الوراثة والشهر" Width="245" MinWidth="215">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding InheritanceBadgeBgHex}"
+                                                    BorderBrush="{Binding InheritanceBadgeBorderHex}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="9,3"
+                                                    Margin="4,2"
+                                                    HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding StatusDisplay}"
+                                                           Foreground="{Binding InheritanceBadgeFgHex}"
+                                                           FontWeight="Bold"
+                                                           FontSize="11.5"
+                                                           TextWrapping="Wrap"
+                                                           TextAlignment="Center"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="تاريخ الإنشاء" Binding="{Binding CreatedAtDisplay}" ElementStyle="{StaticResource WrappingCellTextStyle}" Width="105" MinWidth="95"/>
                             </DataGrid.Columns>
                         </DataGrid>
@@ -232,6 +260,14 @@
                                             ToolTip="تفعيل وضع التعديل على هذا القالب مباشرة دون الحاجة للرجوع إلى قائمة القوالب"
                                             Click="BtnSwitchToEditMode_Click"/>
 
+                                    <Button x:Name="BtnDesignerRevertToInherited"
+                                            Content="↩ التراجع إلى القالب الموروث"
+                                            Style="{StaticResource SecondaryButton}"
+                                            Background="#EEF2FF" BorderBrush="#6366F1" Foreground="#3730A3" FontWeight="Bold"
+                                            Height="35" Padding="12,0" Margin="0,0,8,4"
+                                            ToolTip="إلغاء النسخة المخصصة لهذا الشهر المفتوح وإعادة ربطه بالقالب الموروث من الشهر السابق"
+                                            Visibility="Collapsed"
+                                            Click="BtnDesignerRevertToInherited_Click"/>
 
                                     <Button x:Name="BtnDesignerSaveTemplate" Content="💾 حفظ واعتماد القالب بالكامل"
                                             Style="{StaticResource PrimaryButton}" Height="35" Margin="0,0,0,4" IsEnabled="False"

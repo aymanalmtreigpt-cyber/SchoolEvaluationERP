@@ -137,8 +137,14 @@
                                     Click="BtnClearMarksZero_Click"/>
 
                             <Button x:Name="BtnSaveMonthlyEvaluation" Content="💾 حفظ واعتماد تقييم الشهر"
-                                    Style="{StaticResource PrimaryButton}" Height="33" Padding="16,0" Margin="0,0,0,4"
+                                    Style="{StaticResource PrimaryButton}" Height="33" Padding="16,0" Margin="0,0,8,4"
                                     Click="BtnSaveMonthlyEvaluation_Click"/>
+
+                            <Button x:Name="BtnDeleteMonthlyEvaluation" Content="🗑 حذف تقييمات الشهر"
+                                    Style="{StaticResource DangerButton}" Height="33" Padding="14,0" Margin="0,0,0,4"
+                                    ToolTip="حذف درجات التقييم المحفوظة لهذا الشهر وإزالتها من سجل التقييمات وإعادة القالب كشهر جديد متاح للإدخال (خاص بمدير النظام Admin فقط)"
+                                    Visibility="Collapsed"
+                                    Click="BtnDeleteMonthlyEvaluation_Click"/>
                         </WrapPanel>
 
                         <!-- شريط البحث البارز مباشرة فوق جدول الموظفين (يبحث عبر جميع أوراق القالب) -->

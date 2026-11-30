@@ -26,6 +26,20 @@ namespace SchoolEvaluationERP.Models
         public string DropdownDisplay => $"{BranchName} ({AssignedEmployeesCount} موظف)";
     }
 
+    public enum PastMonthTemplateSaveScope
+    {
+        ThisMonthOnly = 0,
+        ThisMonthAndOpenSubsequentMonths = 1
+    }
+
+    public class TemplateSaveScopeImpactInfo
+    {
+        public bool IsPastMonth { get; set; }
+        public bool HasAnyOpenEditableLaterMonths { get; set; }
+        public List<string> OpenLaterMonthLabels { get; set; } = new();
+        public List<string> ProtectedLaterMonthLabels { get; set; } = new();
+    }
+
     public class TemplateSummaryDto
     {
         public int TemplateID { get; set; }
@@ -45,34 +59,81 @@ namespace SchoolEvaluationERP.Models
         public int? EffectiveTemplateMonth { get; set; }
         public bool IsOwnMonthVersion { get; set; }
         public bool IsPeriodMonthLocked { get; set; }
+        public bool IsSystemTemplate { get; set; }
+        public bool HasPriorInheritableVersion { get; set; }
+        public bool HasSelectedMonthEvaluation { get; set; }
+
+        public bool CanRevertToInherited =>
+            !IsSystemTemplate
+            && !IsPeriodMonthLocked
+            && IsOwnMonthVersion
+            && HasPriorInheritableVersion
+            && !HasSelectedMonthEvaluation;
 
         public string EvaluatorWithGroupDisplay => string.IsNullOrWhiteSpace(GroupName)
             ? EvaluatorName
             : $"{EvaluatorName} ({GroupName})";
         public string VersionDisplay => $"النسخة v{VersionNumber}";
         public string CreatedAtDisplay => CreatedAt.ToString("yyyy-MM-dd");
+
+        public string InheritanceBadgeBgHex
+        {
+            get
+            {
+                if (IsPeriodMonthLocked) return "#FEF2F2";
+                if (IsSystemTemplate) return "#F1F5F9";
+                if (IsOwnMonthVersion) return "#ECFDF5";
+                return "#EFF6FF";
+            }
+        }
+
+        public string InheritanceBadgeBorderHex
+        {
+            get
+            {
+                if (IsPeriodMonthLocked) return "#FCA5A5";
+                if (IsSystemTemplate) return "#CBD5E1";
+                if (IsOwnMonthVersion) return "#6EE7B7";
+                return "#93C5FD";
+            }
+        }
+
+        public string InheritanceBadgeFgHex
+        {
+            get
+            {
+                if (IsPeriodMonthLocked) return "#B91C1C";
+                if (IsSystemTemplate) return "#334155";
+                if (IsOwnMonthVersion) return "#047857";
+                return "#1D4ED8";
+            }
+        }
+
         public string StatusDisplay
         {
             get
             {
                 if (IsPeriodMonthLocked)
-                    return "🔒 شهر معتمد ومغلق نهائياً (للقراءة فقط)";
+                    return $"🔒 شهر معتمد ومغلق نهائياً (v{VersionNumber})";
+
+                if (IsSystemTemplate)
+                    return "⚙ قالب نظام تلقائي (الغياب / التأخير)";
 
                 if (EffectiveTemplateYear.HasValue && EffectiveTemplateMonth.HasValue)
                 {
                     string effMonthName = Services.IncentiveCalculatorService.GetArabicMonthName(EffectiveTemplateMonth.Value);
                     if (IsOwnMonthVersion)
                     {
-                        return LinkedEvaluationsCount > 0
-                            ? $"✔ نسخة مستقلة للشهر (مرتبطة بـ {LinkedEvaluationsCount} تقييم)"
-                            : "✔ نسخة مستقلة للشهر (جاهزة للتعديل)";
+                        return HasSelectedMonthEvaluation
+                            ? $"✔ خاص بشهر {effMonthName} {EffectiveTemplateYear} (v{VersionNumber} • مرصود)"
+                            : $"✔ نسخة خاصة بشهر {effMonthName} {EffectiveTemplateYear} (v{VersionNumber})";
                     }
-                    return $"🔗 موروث من ({effMonthName} {EffectiveTemplateYear}) — التعديل يحفظ نسخة مستقلة";
+                    return $"🔗 موروث من {effMonthName} {EffectiveTemplateYear} (v{VersionNumber})";
                 }
 
                 return LinkedEvaluationsCount > 0
-                    ? $"مرتبط بـ ({LinkedEvaluationsCount}) تقييم شهري (التعديل ينشئ نسخة جديدة)"
-                    : "جاهز للتعديل المباشر";
+                    ? $"🔗 قالب أساسي مشترك (v{VersionNumber} • مرتبط بـ {LinkedEvaluationsCount} تقييم)"
+                    : $"⚙ قالب أساسي افتراضي (v{VersionNumber})";
             }
         }
 
@@ -412,8 +473,17 @@ namespace SchoolEvaluationERP.Models
         public int? EffectiveTemplateYear { get; set; }
         public int? EffectiveTemplateMonth { get; set; }
         public bool IsOwnMonthVersion { get; set; }
+        public bool HasPriorInheritableVersion { get; set; }
+        public bool HasSelectedMonthEvaluation { get; set; }
         public bool IsMonthLocked { get; set; }
         public string LockedByUserName { get; set; } = string.Empty;
+
+        public bool CanRevertToInherited =>
+            !IsSystemTemplate
+            && !IsMonthLocked
+            && IsOwnMonthVersion
+            && HasPriorInheritableVersion
+            && !HasSelectedMonthEvaluation;
 
         public string MonthlyTemplateStatusText
         {

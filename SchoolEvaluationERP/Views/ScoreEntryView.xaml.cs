@@ -219,6 +219,7 @@ namespace SchoolEvaluationERP.Views
 
             BtnUnlockSavedMonthEdit.Visibility = Visibility.Collapsed;
             BtnSyncTemplateEmployees.Visibility = Visibility.Collapsed;
+            if (BtnDeleteMonthlyEvaluation != null) BtnDeleteMonthlyEvaluation.Visibility = Visibility.Collapsed;
             BtnImportScoresExcel.IsEnabled = false;
             BtnFillFullMarksAll.IsEnabled = false;
             BtnFillFullMarksSelected.IsEnabled = false;
@@ -379,6 +380,10 @@ namespace SchoolEvaluationERP.Views
             }
 
             BtnSyncTemplateEmployees.Visibility = (isExistingSavedRecord && canEditNow) ? Visibility.Visible : Visibility.Collapsed;
+            BtnDeleteMonthlyEvaluation.Visibility = (IsAdmin && isExistingSavedRecord && !_currentWorkspace.IsMonthLocked)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            BtnDeleteMonthlyEvaluation.IsEnabled = IsAdmin && isExistingSavedRecord && !_currentWorkspace.IsMonthLocked;
             BtnImportScoresExcel.IsEnabled = canEditNow;
             BtnFillFullMarksAll.IsEnabled = canEditNow;
             BtnFillFullMarksSelected.IsEnabled = canEditNow;
@@ -392,6 +397,7 @@ namespace SchoolEvaluationERP.Views
                 TxtBadgeMonthStatus.Text = $"🔒 شهر معتمد ومغلق نهائياً ({_currentWorkspace.LockedByUserName}) — للقراءة فقط";
                 BtnUnlockSavedMonthEdit.Visibility = Visibility.Collapsed;
                 BtnSyncTemplateEmployees.Visibility = Visibility.Collapsed;
+                BtnDeleteMonthlyEvaluation.Visibility = Visibility.Collapsed;
             }
 
             if (!string.IsNullOrWhiteSpace(_currentWorkspace.UnmatchedEmployeesWarning))
@@ -1409,6 +1415,75 @@ namespace SchoolEvaluationERP.Views
                 promptForPartialIfIncomplete: true,
                 reloadAfterSave: true,
                 showSuccessDialog: true);
+        }
+
+        private async void BtnDeleteMonthlyEvaluation_Click(object sender, RoutedEventArgs e)
+        {
+            if (!IsAdmin)
+            {
+                MessageBox.Show(
+                    "عذراً، ميزة حذف تقييمات الشهر المحفوظة مخصصة لحساب مدير النظام العام (Admin) فقط.",
+                    "تنبيه صلاحيات",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            if (_currentWorkspace == null || _currentWorkspace.RecordID <= 0)
+                return;
+
+            if (_currentWorkspace.IsMonthLocked)
+            {
+                MessageBox.Show(
+                    "لا يمكن حذف تقييمات هذا الشهر لأنه معتمد ومغلق نهائياً.",
+                    "شهر مغلق",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            try
+            {
+                GridWeeklyScores.CommitEdit(DataGridEditingUnit.Cell, true);
+                GridWeeklyScores.CommitEdit(DataGridEditingUnit.Row, true);
+            }
+            catch { }
+
+            string monthName = IncentiveCalculatorService.GetArabicMonthName(_currentWorkspace.EvalMonth);
+            var confirm = MessageBox.Show(
+                $"⚠ هل أنت متأكد من حذف تقييمات المقيم ({_currentWorkspace.EvaluatorName}) لشهر ({monthName} {_currentWorkspace.EvalYear} م) بالكامل؟\n\n" +
+                "• سيتم حذف جميع درجات هذا السجل نهائياً وإزالته من شاشة (6. سجل التقييمات والأرشيف).\n" +
+                "• سيعود القالب فوراً إلى حالة (✔ شهر جديد متاح للإدخال).",
+                "تأكيد حذف تقييمات الشهر (Admin)",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning,
+                MessageBoxResult.No);
+
+            if (confirm != MessageBoxResult.Yes)
+                return;
+
+            BtnDeleteMonthlyEvaluation.IsEnabled = false;
+            (bool isSuccess, string message) result;
+            try
+            {
+                result = await _service.DeleteMonthlyEvaluationRecordAsync(_currentWorkspace.RecordID);
+            }
+            finally
+            {
+                BtnDeleteMonthlyEvaluation.IsEnabled = true;
+            }
+
+            if (result.isSuccess)
+            {
+                _hasUnsavedChanges = false;
+                UpdateSaveButtonDirtyLabel();
+                await LoadSelectedMonthWorkspaceAsync();
+                MessageBox.Show(result.message, "تم حذف تقييمات الشهر", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                MessageBox.Show(result.message, "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         // =====================================================================

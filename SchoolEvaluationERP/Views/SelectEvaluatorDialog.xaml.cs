@@ -18,12 +18,17 @@ namespace SchoolEvaluationERP.Views
         private readonly ObservableCollection<TemplateAssignedUserDto> _selectedUsers = new();
         private bool _isLoadingAssignedForSelection;
 
+        private readonly int? _evalYear;
+        private readonly int? _evalMonth;
+
         public EvaluatorDto? SelectedEvaluator { get; private set; }
         public List<int> SelectedAssignedUserIds => _selectedUsers.Select(u => u.UserID).ToList();
         public bool AssignedUsersModified { get; private set; }
 
-        public SelectEvaluatorDialog()
+        public SelectEvaluatorDialog(int? evalYear = null, int? evalMonth = null)
         {
+            _evalYear = evalYear;
+            _evalMonth = evalMonth;
             InitializeComponent();
             ListSelectedUsers.ItemsSource = _selectedUsers;
 
@@ -32,7 +37,10 @@ namespace SchoolEvaluationERP.Views
 
             Loaded += async (_, _) =>
             {
-                _allEvaluators = await _service.SearchEvaluatorsAsync(excludeSystemGroups: true);
+                _allEvaluators = await _service.SearchEvaluatorsAsync(
+                    excludeSystemGroups: true,
+                    evalYear: _evalYear,
+                    evalMonth: _evalMonth);
                 if (isAdmin)
                 {
                     _allActiveUsers = await _service.GetActiveAssignableUsersAsync();

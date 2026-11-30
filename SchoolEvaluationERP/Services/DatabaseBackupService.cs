@@ -138,6 +138,7 @@ namespace SchoolEvaluationERP.Services
         public List<Dictionary<string, object?>> MonthlyEmployeeEvaluators { get; set; } = new();
         public List<Dictionary<string, object?>> MonthlyEmployeeSnapshots { get; set; } = new();
         public List<Dictionary<string, object?>> TemplateExcludedEmployees { get; set; } = new();
+        public List<Dictionary<string, object?>> TemplateVersionExcludedEmployees { get; set; } = new();
         public List<Dictionary<string, object?>> TemplateAssignedUsers { get; set; } = new();
         public List<Dictionary<string, object?>> MonthlyEvaluatorTemplates { get; set; } = new();
         public List<Dictionary<string, object?>> SystemSettings { get; set; } = new();
@@ -1561,6 +1562,7 @@ namespace SchoolEvaluationERP.Services
                 MonthlyEmployeeEvaluators = await QueryTableAsDictionariesAsync(conn, "SELECT MonthlyEmpEvalID, EvalYear, EvalMonth, EmployeeID, EvaluatorID, UpdatedAt FROM dbo.MonthlyEmployeeEvaluators"),
                 MonthlyEmployeeSnapshots = await QueryTableAsDictionariesAsync(conn, "SELECT MonthlyEmpSnapID, EvalYear, EvalMonth, EmployeeID, CategoryID, HasIncentive, IsContinuing, UpdatedAt FROM dbo.MonthlyEmployeeSnapshots"),
                 TemplateExcludedEmployees = await QueryTableAsDictionariesAsync(conn, "SELECT TemplateExcludedID, EvaluatorID, EmployeeID FROM dbo.TemplateExcludedEmployees"),
+                TemplateVersionExcludedEmployees = await QueryTableAsDictionariesAsync(conn, "SELECT TemplateVerExcludedID, TemplateID, EmployeeID FROM dbo.TemplateVersionExcludedEmployees"),
                 TemplateAssignedUsers = await QueryTableAsDictionariesAsync(conn, "SELECT TemplateAssignedUserID, EvaluatorID, UserID, AssignedAt FROM dbo.TemplateAssignedUsers"),
                 MonthlyEvaluatorTemplates = await QueryTableAsDictionariesAsync(conn, "SELECT MonthlyEvalTemplateID, EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt FROM dbo.MonthlyEvaluatorTemplates"),
                 SystemSettings = await QueryTableAsDictionariesAsync(conn, "SELECT SettingKey, SettingValue, UpdatedAt FROM dbo.SystemSettings"),
@@ -1595,6 +1597,7 @@ namespace SchoolEvaluationERP.Services
                     DELETE FROM dbo.SystemSettings;
                     DELETE FROM dbo.MonthlyEvaluatorTemplates;
                     DELETE FROM dbo.TemplateAssignedUsers;
+                    DELETE FROM dbo.TemplateVersionExcludedEmployees;
                     DELETE FROM dbo.TemplateExcludedEmployees;
                     DELETE FROM dbo.MonthlyEmployeeSnapshots;
                     DELETE FROM dbo.MonthlyEmployeeEvaluators;
@@ -1644,6 +1647,25 @@ namespace SchoolEvaluationERP.Services
                 await BulkInsertWithIdentityAsync(conn, tx, "dbo.MonthlyEmployeeEvaluators", snapshot.MonthlyEmployeeEvaluators);
                 await BulkInsertWithIdentityAsync(conn, tx, "dbo.MonthlyEmployeeSnapshots", snapshot.MonthlyEmployeeSnapshots);
                 await BulkInsertWithIdentityAsync(conn, tx, "dbo.TemplateExcludedEmployees", snapshot.TemplateExcludedEmployees);
+                if (snapshot.TemplateVersionExcludedEmployees != null && snapshot.TemplateVersionExcludedEmployees.Count > 0)
+                {
+                    await BulkInsertWithIdentityAsync(conn, tx, "dbo.TemplateVersionExcludedEmployees", snapshot.TemplateVersionExcludedEmployees);
+                }
+                else if (snapshot.TemplateExcludedEmployees != null && snapshot.TemplateExcludedEmployees.Count > 0)
+                {
+                    await conn.ExecuteAsync(@"
+                        INSERT INTO dbo.TemplateVersionExcludedEmployees (TemplateID, EmployeeID)
+                        SELECT DISTINCT t.TemplateID, tee.EmployeeID
+                        FROM dbo.TemplateExcludedEmployees tee
+                        INNER JOIN dbo.Templates t ON t.EvaluatorID = tee.EvaluatorID
+                        WHERE t.IsDeleted = 0
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM dbo.SheetEmployees se
+                              INNER JOIN dbo.TemplateSheets ts ON se.SheetID = ts.SheetID
+                              WHERE ts.TemplateID = t.TemplateID AND se.EmployeeID = tee.EmployeeID
+                          );", transaction: tx);
+                }
                 await BulkInsertWithIdentityAsync(conn, tx, "dbo.TemplateAssignedUsers", snapshot.TemplateAssignedUsers);
                 await BulkInsertWithIdentityAsync(conn, tx, "dbo.MonthlyEvaluatorTemplates", snapshot.MonthlyEvaluatorTemplates);
                 await BulkInsertWithIdentityAsync(conn, tx, "dbo.SystemSettings", snapshot.SystemSettings);

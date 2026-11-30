@@ -121,7 +121,11 @@ namespace SchoolEvaluationERP.Services
             await bulk.WriteToServerAsync(dt);
         }
 
-        public async Task<List<EvaluatorDto>> SearchEvaluatorsAsync(string query = "", bool excludeSystemGroups = false)
+        public async Task<List<EvaluatorDto>> SearchEvaluatorsAsync(
+            string query = "",
+            bool excludeSystemGroups = false,
+            int? evalYear = null,
+            int? evalMonth = null)
         {
             using var conn = new SqlConnection(_connectionString);
             await EnsureSchemaUpToDateAsync(conn);
@@ -133,8 +137,8 @@ namespace SchoolEvaluationERP.Services
                        ISNULL((
                            SELECT TOP 1 t.TemplateID
                            FROM dbo.Templates t
-                           WHERE t.EvaluatorID = ev.EvaluatorID AND t.IsCurrentVersion = 1 AND t.IsDeleted = 0
-                           ORDER BY t.TemplateID DESC
+                           WHERE t.EvaluatorID = ev.EvaluatorID AND t.IsDeleted = 0
+                           ORDER BY t.IsCurrentVersion DESC, t.VersionNumber DESC, t.TemplateID DESC
                        ), 0) AS ExistingTemplateID
                 FROM dbo.Evaluators ev
                 INNER JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
@@ -142,18 +146,35 @@ namespace SchoolEvaluationERP.Services
                   AND (@ExcludeSys = 0 OR ISNULL(eg.IsSystemGroup, 0) = 0)
                   AND (@Q = '' OR ev.EvaluatorName LIKE @Pattern OR eg.GroupName LIKE @Pattern)
                 ORDER BY
-                    CASE WHEN EXISTS (SELECT 1 FROM dbo.Templates t2 WHERE t2.EvaluatorID = ev.EvaluatorID AND t2.IsCurrentVersion = 1 AND t2.IsDeleted = 0) THEN 1 ELSE 0 END ASC,
                     ISNULL(eg.IsSystemGroup, 0) DESC,
                     eg.GroupName ASC,
                     ev.EvaluatorName ASC";
 
-            var list = await conn.QueryAsync<EvaluatorDto>(sql, new
+            var list = (await conn.QueryAsync<EvaluatorDto>(sql, new
             {
                 Q = (query ?? string.Empty).Trim(),
                 Pattern = $"%{(query ?? string.Empty).Trim()}%",
                 ExcludeSys = excludeSystemGroups ? 1 : 0
-            });
-            return list.ToList();
+            })).ToList();
+
+            if (evalYear.HasValue && evalMonth.HasValue && list.Count > 0)
+            {
+                var resolvedMap = await ResolveEffectiveTemplatesMapForMonthAsync(
+                    conn, evalYear.Value, evalMonth.Value, list.Select(e => e.EvaluatorID));
+
+                foreach (var item in list)
+                {
+                    item.ExistingTemplateID = resolvedMap.TryGetValue(item.EvaluatorID, out var info)
+                        ? info.TemplateID
+                        : 0;
+                }
+            }
+
+            return list
+                .OrderBy(e => e.ExistingTemplateID > 0 ? 1 : 0)
+                .ThenBy(e => e.GroupName)
+                .ThenBy(e => e.EvaluatorName)
+                .ToList();
         }
 
         public static async Task EnsureMissingCategorySheetsForTemplateAsync(
@@ -189,8 +210,8 @@ namespace SchoolEvaluationERP.Services
                     return;
 
                 var excludedEmpIds = (await conn.QueryAsync<int>(
-                    "SELECT EmployeeID FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
-                    new { EvalID = evaluatorId })).ToHashSet();
+                    "SELECT EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @TID",
+                    new { TID = templateId })).ToHashSet();
 
                 var eligibleEmps = contEmps
                     .Where(e => assignedToEval.Contains(e.EmployeeID) && !excludedEmpIds.Contains(e.EmployeeID))
@@ -282,9 +303,7 @@ namespace SchoolEvaluationERP.Services
             if (nonEmptyCategories.Count == 0)
                 return null;
 
-            var excludedEmpIds = (await conn.QueryAsync<int>(
-                "SELECT EmployeeID FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
-                new { EvalID = evaluator.EvaluatorID })).ToHashSet();
+            var excludedEmpIds = new HashSet<int>();
 
             var model = new TemplateFullModel
             {
@@ -711,6 +730,13 @@ namespace SchoolEvaluationERP.Services
             }
         }
 
+        public record ResolvedMonthlyTemplateInfo(
+            int TemplateID,
+            int? EffYear,
+            int? EffMonth,
+            bool IsOwnMonthVersion,
+            bool HasPriorInheritableVersion);
+
         public static async Task EnsureMonthlyTemplatesSeededAsync(SqlConnection conn, SqlTransaction? tx = null)
         {
             await conn.ExecuteAsync(@"
@@ -730,41 +756,145 @@ namespace SchoolEvaluationERP.Services
                         AND met.EvalMonth = src.EvalMonth
                         AND met.EvaluatorID = src.EvaluatorID
                   );", transaction: tx);
+        }
 
-            var activeCurrents = (await conn.QueryAsync<dynamic>(@"
-                SELECT t.EvaluatorID, t.TemplateID
-                FROM dbo.Templates t
-                INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
-                LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
-                WHERE t.IsCurrentVersion = 1 AND t.IsDeleted = 0 AND ISNULL(eg.IsSystemGroup, 0) = 0", transaction: tx)).ToList();
+        public static async Task<Dictionary<int, ResolvedMonthlyTemplateInfo>> ResolveEffectiveTemplatesMapForMonthAsync(
+            SqlConnection conn,
+            int year,
+            int month,
+            IEnumerable<int>? evaluatorIds = null,
+            SqlTransaction? tx = null)
+        {
+            await EnsureMonthlyTemplatesSeededAsync(conn, tx);
+            int reqKey = (year * 100) + month;
 
-            foreach (var cur in activeCurrents)
+            var filterList = evaluatorIds?.Distinct().Where(id => id > 0).ToList();
+            bool hasFilter = filterList != null && filterList.Count > 0;
+
+            string metSql = hasFilter
+                ? @"SELECT met.EvaluatorID, met.TemplateID, met.EvalYear, met.EvalMonth
+                    FROM dbo.MonthlyEvaluatorTemplates met
+                    LEFT JOIN dbo.Templates t ON met.TemplateID = t.TemplateID
+                    WHERE (met.TemplateID = 0 OR (t.TemplateID IS NOT NULL AND t.IsDeleted = 0))
+                      AND met.EvaluatorID IN @EvalIDs"
+                : @"SELECT met.EvaluatorID, met.TemplateID, met.EvalYear, met.EvalMonth
+                    FROM dbo.MonthlyEvaluatorTemplates met
+                    LEFT JOIN dbo.Templates t ON met.TemplateID = t.TemplateID
+                    WHERE (met.TemplateID = 0 OR (t.TemplateID IS NOT NULL AND t.IsDeleted = 0))";
+
+            string tmplSql = hasFilter
+                ? @"SELECT t.EvaluatorID, t.TemplateID, t.IsCurrentVersion, t.VersionNumber, ISNULL(eg.IsSystemGroup, 0) AS IsSystemGroup
+                    FROM dbo.Templates t
+                    INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
+                    LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
+                    WHERE t.IsDeleted = 0 AND t.EvaluatorID IN @EvalIDs
+                    ORDER BY t.IsCurrentVersion DESC, t.VersionNumber DESC, t.TemplateID DESC"
+                : @"SELECT t.EvaluatorID, t.TemplateID, t.IsCurrentVersion, t.VersionNumber, ISNULL(eg.IsSystemGroup, 0) AS IsSystemGroup
+                    FROM dbo.Templates t
+                    INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
+                    LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
+                    WHERE t.IsDeleted = 0
+                    ORDER BY t.IsCurrentVersion DESC, t.VersionNumber DESC, t.TemplateID DESC";
+
+            var metRows = (await conn.QueryAsync<dynamic>(metSql, new { EvalIDs = filterList }, tx)).ToList();
+            var tmplRows = (await conn.QueryAsync<dynamic>(tmplSql, new { EvalIDs = filterList }, tx)).ToList();
+
+            var metByEval = metRows
+                .GroupBy(r => (int)r.EvaluatorID)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(x => (
+                        TemplateID: (int)x.TemplateID,
+                        EvalYear: (int)x.EvalYear,
+                        EvalMonth: (int)x.EvalMonth,
+                        PeriodKey: ((int)x.EvalYear * 100) + (int)x.EvalMonth
+                    )).OrderBy(x => x.PeriodKey).ToList());
+
+            var tmplByEval = tmplRows
+                .GroupBy(r => (int)r.EvaluatorID)
+                .ToDictionary(g => g.Key, g => g.Select(x => (int)x.TemplateID).Distinct().ToList());
+
+            var sysEvalIds = tmplRows
+                .Where(r => Convert.ToBoolean(r.IsSystemGroup))
+                .Select(r => (int)r.EvaluatorID)
+                .ToHashSet();
+
+            var allEvalIds = new HashSet<int>(tmplByEval.Keys);
+            foreach (int k in metByEval.Keys) allEvalIds.Add(k);
+            if (hasFilter)
             {
-                int evalId = (int)cur.EvaluatorID;
-                int curTid = (int)cur.TemplateID;
-
-                var latestMapped = await conn.QueryFirstOrDefaultAsync<dynamic>(@"
-                    SELECT TOP 1 EvalYear, EvalMonth, TemplateID
-                    FROM dbo.MonthlyEvaluatorTemplates
-                    WHERE EvaluatorID = @EvalID
-                    ORDER BY (EvalYear * 100 + EvalMonth) DESC",
-                    new { EvalID = evalId }, tx);
-
-                if (latestMapped != null && (int)latestMapped.TemplateID != curTid)
-                {
-                    var nextMonthDate = new DateTime((int)latestMapped.EvalYear, (int)latestMapped.EvalMonth, 1).AddMonths(1);
-                    await conn.ExecuteAsync(@"
-                        IF NOT EXISTS (
-                            SELECT 1 FROM dbo.MonthlyEvaluatorTemplates
-                            WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID
-                        )
-                        BEGIN
-                            INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt)
-                            VALUES (@Y, @M, @EvalID, @TID, SYSDATETIME());
-                        END",
-                        new { Y = nextMonthDate.Year, M = nextMonthDate.Month, EvalID = evalId, TID = curTid }, tx);
-                }
+                foreach (int k in filterList!) allEvalIds.Add(k);
             }
+
+            var result = new Dictionary<int, ResolvedMonthlyTemplateInfo>();
+            foreach (int evalId in allEvalIds)
+            {
+                metByEval.TryGetValue(evalId, out var mList);
+                tmplByEval.TryGetValue(evalId, out var tList);
+                tList ??= new List<int>();
+
+                if (sysEvalIds.Contains(evalId))
+                {
+                    int sysTid = tList.Count > 0 ? tList[0] : 0;
+                    result[evalId] = new ResolvedMonthlyTemplateInfo(sysTid, null, null, false, false);
+                    continue;
+                }
+
+                if (mList != null && mList.Count > 0)
+                {
+                    int matchedIdx = -1;
+                    for (int i = mList.Count - 1; i >= 0; i--)
+                    {
+                        if (mList[i].PeriodKey <= reqKey)
+                        {
+                            matchedIdx = i;
+                            break;
+                        }
+                    }
+
+                    if (matchedIdx >= 0)
+                    {
+                        var matched = mList[matchedIdx];
+                        if (matched.TemplateID <= 0)
+                        {
+                            // القالب محذوف / متوقف ابتداءً من هذا الشهر وما بعده
+                            result[evalId] = new ResolvedMonthlyTemplateInfo(0, null, null, false, false);
+                            continue;
+                        }
+
+                        bool isOwn = matched.PeriodKey == reqKey;
+                        bool hasPriorMet = mList.Any(x => x.PeriodKey < reqKey && x.TemplateID > 0);
+                        result[evalId] = new ResolvedMonthlyTemplateInfo(
+                            matched.TemplateID,
+                            matched.EvalYear,
+                            matched.EvalMonth,
+                            isOwn,
+                            hasPriorMet);
+                        continue;
+                    }
+
+                    var earliestPositive = mList.FirstOrDefault(x => x.TemplateID > 0);
+                    if (earliestPositive.TemplateID > 0)
+                    {
+                        result[evalId] = new ResolvedMonthlyTemplateInfo(
+                            earliestPositive.TemplateID,
+                            earliestPositive.EvalYear,
+                            earliestPositive.EvalMonth,
+                            false,
+                            false);
+                    }
+                    else
+                    {
+                        result[evalId] = new ResolvedMonthlyTemplateInfo(0, null, null, false, false);
+                    }
+                    continue;
+                }
+
+                int fallbackTid = tList.Count > 0 ? tList[0] : 0;
+                result[evalId] = new ResolvedMonthlyTemplateInfo(fallbackTid, null, null, false, false);
+            }
+
+            return result;
         }
 
         public static async Task<(int TemplateID, int? EffYear, int? EffMonth, bool IsOwnMonthVersion)> ResolveEffectiveTemplateIdForMonthAsync(
@@ -774,48 +904,12 @@ namespace SchoolEvaluationERP.Services
             int month,
             SqlTransaction? tx = null)
         {
-            await EnsureMonthlyTemplatesSeededAsync(conn, tx);
-            int reqKey = year * 100 + month;
-
-            var matched = await conn.QueryFirstOrDefaultAsync<dynamic>(@"
-                SELECT TOP 1 met.TemplateID, met.EvalYear, met.EvalMonth
-                FROM dbo.MonthlyEvaluatorTemplates met
-                INNER JOIN dbo.Templates t ON met.TemplateID = t.TemplateID
-                WHERE met.EvaluatorID = @EvalID
-                  AND t.IsDeleted = 0
-                  AND (met.EvalYear * 100 + met.EvalMonth) <= @ReqKey
-                ORDER BY (met.EvalYear * 100 + met.EvalMonth) DESC",
-                new { EvalID = evaluatorId, ReqKey = reqKey }, tx);
-
-            if (matched != null)
+            var map = await ResolveEffectiveTemplatesMapForMonthAsync(conn, year, month, new[] { evaluatorId }, tx);
+            if (map.TryGetValue(evaluatorId, out var info))
             {
-                int ey = (int)matched.EvalYear;
-                int em = (int)matched.EvalMonth;
-                return ((int)matched.TemplateID, ey, em, ey == year && em == month);
+                return (info.TemplateID, info.EffYear, info.EffMonth, info.IsOwnMonthVersion);
             }
-
-            var earliest = await conn.QueryFirstOrDefaultAsync<dynamic>(@"
-                SELECT TOP 1 met.TemplateID, met.EvalYear, met.EvalMonth
-                FROM dbo.MonthlyEvaluatorTemplates met
-                INNER JOIN dbo.Templates t ON met.TemplateID = t.TemplateID
-                WHERE met.EvaluatorID = @EvalID
-                  AND t.IsDeleted = 0
-                ORDER BY (met.EvalYear * 100 + met.EvalMonth) ASC",
-                new { EvalID = evaluatorId }, tx);
-
-            if (earliest != null)
-            {
-                return ((int)earliest.TemplateID, (int)earliest.EvalYear, (int)earliest.EvalMonth, false);
-            }
-
-            int? fallbackId = await conn.ExecuteScalarAsync<int?>(@"
-                SELECT TOP 1 TemplateID
-                FROM dbo.Templates
-                WHERE EvaluatorID = @EvalID AND IsCurrentVersion = 1 AND IsDeleted = 0
-                ORDER BY TemplateID DESC",
-                new { EvalID = evaluatorId }, tx);
-
-            return (fallbackId ?? 0, null, null, false);
+            return (0, null, null, false);
         }
 
         public async Task<(bool IsMonthLocked, string LockedBy, string StatusBadgeText)> GetTemplatesPeriodStatusAsync(int year, int month)
@@ -895,18 +989,21 @@ namespace SchoolEvaluationERP.Services
             int currentUserId = AuthService.CurrentSession?.UserID ?? 0;
 
             var candidateEvaluators = (await conn.QueryAsync<dynamic>(@"
-                SELECT DISTINCT t.EvaluatorID, ev.EvaluatorName, ISNULL(eg.GroupName, N'') AS GroupName,
+                SELECT ev.EvaluatorID, ev.EvaluatorName, ISNULL(eg.GroupName, N'') AS GroupName,
                        ISNULL(eg.IsSystemGroup, 0) AS IsSystemGroup
-                FROM dbo.Templates t
-                INNER JOIN dbo.Evaluators ev ON t.EvaluatorID = ev.EvaluatorID
+                FROM dbo.Evaluators ev
                 LEFT JOIN dbo.EvaluatorGroups eg ON ev.GroupID = eg.GroupID
-                WHERE t.IsCurrentVersion = 1 AND t.IsDeleted = 0
+                WHERE ev.IsActive = 1
+                  AND EXISTS (
+                      SELECT 1 FROM dbo.Templates t
+                      WHERE t.EvaluatorID = ev.EvaluatorID AND t.IsDeleted = 0
+                  )
                   AND (@Search = '' OR ev.EvaluatorName LIKE @Pattern OR eg.GroupName LIKE @Pattern)
                   AND (
                         @IsAdmin = 1
                         OR EXISTS (
                             SELECT 1 FROM dbo.TemplateAssignedUsers tau
-                            WHERE tau.EvaluatorID = t.EvaluatorID AND tau.UserID = @CurrentUserID
+                            WHERE tau.EvaluatorID = ev.EvaluatorID AND tau.UserID = @CurrentUserID
                         )
                       )
                 ORDER BY ISNULL(eg.IsSystemGroup, 0) DESC, ev.EvaluatorName ASC", new
@@ -917,30 +1014,16 @@ namespace SchoolEvaluationERP.Services
                 CurrentUserID = currentUserId
             })).ToList();
 
-            var resolvedByEval = new Dictionary<int, (int TemplateID, int? EffYear, int? EffMonth, bool IsOwn)>();
-            var resolvedTemplateIds = new List<int>();
+            var candidateIds = candidateEvaluators.Select(ce => (int)ce.EvaluatorID).ToList();
+            if (candidateIds.Count == 0)
+                return new List<TemplateSummaryDto>();
 
-            foreach (var ce in candidateEvaluators)
-            {
-                int evId = (int)ce.EvaluatorID;
-                bool isSys = Convert.ToBoolean(ce.IsSystemGroup);
-                var res = await ResolveEffectiveTemplateIdForMonthAsync(conn, evId, year, month);
-                if (res.TemplateID <= 0) continue;
-
-                resolvedByEval[evId] = (res.TemplateID, res.EffYear, res.EffMonth, res.IsOwnMonthVersion);
-                resolvedTemplateIds.Add(res.TemplateID);
-
-                if (syncSystemTemplates && string.IsNullOrWhiteSpace(evaluatorSearch) && !isSys && !isMonthLocked)
-                {
-                    int linkedEvals = await conn.ExecuteScalarAsync<int>(
-                        "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE TemplateID = @TID",
-                        new { TID = res.TemplateID });
-                    if (linkedEvals == 0)
-                    {
-                        await EnsureMissingCategorySheetsForTemplateAsync(conn, res.TemplateID, evId, year, month);
-                    }
-                }
-            }
+            var resolvedByEval = await ResolveEffectiveTemplatesMapForMonthAsync(conn, year, month, candidateIds);
+            var resolvedTemplateIds = resolvedByEval.Values
+                .Where(v => v.TemplateID > 0)
+                .Select(v => v.TemplateID)
+                .Distinct()
+                .ToList();
 
             if (resolvedTemplateIds.Count == 0)
                 return new List<TemplateSummaryDto>();
@@ -996,8 +1079,13 @@ namespace SchoolEvaluationERP.Services
 
             var sysExcluded = (await conn.QueryAsync<dynamic>("SELECT GroupID, EmployeeID FROM dbo.SystemTemplateExcludedEmployees"))
                 .Select(x => ((int)x.GroupID, (int)x.EmployeeID)).ToHashSet();
-            var tmplExcluded = (await conn.QueryAsync<dynamic>("SELECT EvaluatorID, EmployeeID FROM dbo.TemplateExcludedEmployees"))
-                .Select(x => ((int)x.EvaluatorID, (int)x.EmployeeID)).ToHashSet();
+            var tmplVerExcluded = (await conn.QueryAsync<dynamic>(
+                "SELECT TemplateID, EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID IN @TIDs",
+                new { TIDs = resolvedTemplateIds }))
+                .Select(x => ((int)x.TemplateID, (int)x.EmployeeID)).ToHashSet();
+            var evalsWithSelectedMonthRecords = (await conn.QueryAsync<int>(
+                "SELECT DISTINCT EvaluatorID FROM dbo.EvaluationRecords WHERE EvalYear = @Y AND EvalMonth = @M",
+                new { Y = year, M = month })).ToHashSet();
 
             var assignsByEval = effAssigns
                 .GroupBy(a => a.EvaluatorID)
@@ -1006,6 +1094,10 @@ namespace SchoolEvaluationERP.Services
             var catsByGroup = effWeights
                 .GroupBy(w => w.GroupID)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.CategoryID).ToHashSet());
+
+            var catNameById = contEmps
+                .GroupBy(e => e.CategoryID)
+                .ToDictionary(g => g.Key, g => g.First().CategoryName);
 
             var sheetsByTemplate = sheets.GroupBy(x => (int)x.TemplateID).ToDictionary(g => g.Key, g => g.ToList());
 
@@ -1016,26 +1108,30 @@ namespace SchoolEvaluationERP.Services
                     item.AssignedUsers = evalAssignedUsers;
                 }
 
+                evalGroupLookup.TryGetValue(item.EvaluatorID, out var gInfo);
+                item.IsSystemTemplate = gInfo.IsSys;
                 item.RequestedYear = year;
                 item.RequestedMonth = month;
                 item.IsPeriodMonthLocked = isMonthLocked;
+                item.HasSelectedMonthEvaluation = evalsWithSelectedMonthRecords.Contains(item.EvaluatorID);
+
                 if (resolvedByEval.TryGetValue(item.EvaluatorID, out var mRes))
                 {
                     item.EffectiveTemplateYear = mRes.EffYear;
                     item.EffectiveTemplateMonth = mRes.EffMonth;
-                    item.IsOwnMonthVersion = mRes.IsOwn;
+                    item.IsOwnMonthVersion = mRes.IsOwnMonthVersion;
+                    item.HasPriorInheritableVersion = mRes.HasPriorInheritableVersion;
                 }
 
                 sheetsByTemplate.TryGetValue(item.TemplateID, out var tSheets);
                 tSheets ??= new List<dynamic>();
 
-                item.SheetsSummary = tSheets.Count > 0
-                    ? string.Join("  |  ", tSheets.Select(s => $"{s.SheetName} ({s.TargetCategoryName})"))
-                    : "بدون أوراق";
-
-                evalGroupLookup.TryGetValue(item.EvaluatorID, out var gInfo);
                 if (gInfo.IsSys)
                 {
+                    item.SheetsSummary = tSheets.Count > 0
+                        ? string.Join("  |  ", tSheets.Select(s => $"{s.SheetName} ({s.TargetCategoryName})"))
+                        : "بدون أوراق";
+
                     catsByGroup.TryGetValue(gInfo.GroupID, out var sysCats);
                     sysCats ??= new HashSet<int>();
                     item.TotalEmployeesCount = contEmps.Count(e =>
@@ -1045,19 +1141,44 @@ namespace SchoolEvaluationERP.Services
                 {
                     assignsByEval.TryGetValue(item.EvaluatorID, out var assignedSet);
                     assignedSet ??= new HashSet<int>();
+                    catsByGroup.TryGetValue(gInfo.GroupID, out var evalAllowedCats);
+                    evalAllowedCats ??= new HashSet<int>();
 
                     int count = 0;
+                    var synthesizedCatNames = new List<string>();
                     foreach (var emp in contEmps)
                     {
                         if (!assignedSet.Contains(emp.EmployeeID)) continue;
-                        if (tmplExcluded.Contains((item.EvaluatorID, emp.EmployeeID))) continue;
+                        if (tmplVerExcluded.Contains((item.TemplateID, emp.EmployeeID))) continue;
 
-                        bool fitsAnySheet = tSheets.Any(sh =>
+                        bool fitsSavedSheet = tSheets.Any(sh =>
                             (int)sh.TargetCategoryID == emp.CategoryID &&
                             (sh.TargetBranchID == null || (int)sh.TargetBranchID == emp.BranchID));
 
-                        if (fitsAnySheet) count++;
+                        bool fitsDynamicNewCategory = !isMonthLocked
+                            && !fitsSavedSheet
+                            && evalAllowedCats.Contains(emp.CategoryID);
+
+                        if (fitsSavedSheet || fitsDynamicNewCategory)
+                        {
+                            count++;
+                            if (fitsDynamicNewCategory && catNameById.TryGetValue(emp.CategoryID, out var cn) && !synthesizedCatNames.Contains(cn))
+                            {
+                                synthesizedCatNames.Add(cn);
+                            }
+                        }
                     }
+
+                    var sheetLabels = tSheets.Select(s => $"{s.SheetName} ({s.TargetCategoryName})").ToList();
+                    foreach (var synCat in synthesizedCatNames)
+                    {
+                        sheetLabels.Add($"{synCat} ({synCat} - جميع الفروع)");
+                    }
+
+                    item.SheetsCount = sheetLabels.Count;
+                    item.SheetsSummary = sheetLabels.Count > 0
+                        ? string.Join("  |  ", sheetLabels)
+                        : "بدون أوراق";
                     item.TotalEmployeesCount = count;
                 }
             }
@@ -1093,20 +1214,13 @@ namespace SchoolEvaluationERP.Services
             if (!await CanCurrentUserAccessEvaluatorAsync(conn, evaluatorId))
                 return null;
 
-            await EnsureMonthlyTemplatesSeededAsync(conn);
+            var monthMap = await ResolveEffectiveTemplatesMapForMonthAsync(conn, year, month, new[] { evaluatorId });
+            monthMap.TryGetValue(evaluatorId, out var monthRes);
             var (isMonthLocked, lockedByUser, _) = await MonthlyPeriodConfigService.GetMonthLockStatusAsync(conn, year, month);
-            var monthRes = await ResolveEffectiveTemplateIdForMonthAsync(conn, evaluatorId, year, month);
 
-            if (!isSys && !isMonthLocked)
-            {
-                int linkedEvals = await conn.ExecuteScalarAsync<int>(
-                    "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE TemplateID = @TID",
-                    new { TID = templateId });
-                if (linkedEvals == 0)
-                {
-                    await EnsureMissingCategorySheetsForTemplateAsync(conn, templateId, evaluatorId, year, month);
-                }
-            }
+            int selectedMonthEvalCount = await conn.ExecuteScalarAsync<int>(
+                "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE EvaluatorID = @EvalID AND EvalYear = @Y AND EvalMonth = @M",
+                new { EvalID = evaluatorId, Y = year, M = month });
 
             var model = new TemplateFullModel
             {
@@ -1122,9 +1236,11 @@ namespace SchoolEvaluationERP.Services
                 MaxAllowedCount = (int)header.MaxAllowedCount,
                 RequestedYear = year,
                 RequestedMonth = month,
-                EffectiveTemplateYear = monthRes.EffYear,
-                EffectiveTemplateMonth = monthRes.EffMonth,
-                IsOwnMonthVersion = monthRes.IsOwnMonthVersion && monthRes.TemplateID == templateId,
+                EffectiveTemplateYear = monthRes?.EffYear,
+                EffectiveTemplateMonth = monthRes?.EffMonth,
+                IsOwnMonthVersion = (monthRes?.IsOwnMonthVersion == true) && monthRes.TemplateID == templateId,
+                HasPriorInheritableVersion = monthRes?.HasPriorInheritableVersion == true,
+                HasSelectedMonthEvaluation = selectedMonthEvalCount > 0,
                 IsMonthLocked = isMonthLocked,
                 LockedByUserName = lockedByUser
             };
@@ -1168,15 +1284,15 @@ namespace SchoolEvaluationERP.Services
             else
             {
                 excludedEmpIds = (await conn.QueryAsync<int>(
-                    "SELECT EmployeeID FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
-                    new { EvalID = evaluatorId })).ToHashSet();
+                    "SELECT EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @TID",
+                    new { TID = templateId })).ToHashSet();
                 eligibleEmpIds = contEmps
                     .Where(e => assignedToEval.Contains(e.EmployeeID) && !excludedEmpIds.Contains(e.EmployeeID))
                     .Select(e => e.EmployeeID).ToHashSet();
             }
 
             var placedEmpIds = new HashSet<int>();
-            var sheetRowsDict = new Dictionary<int, List<SheetEmployeeRowModel>>();
+            var sheetRowsDict = new Dictionary<TemplateSheetModel, List<SheetEmployeeRowModel>>();
 
             // 1. تحميل المعايير والموظفين المحفوظين في كل ورقة مع الفلترة الديناميكية حسب إسناد الشهر
             foreach (var sheet in sheets)
@@ -1229,10 +1345,11 @@ namespace SchoolEvaluationERP.Services
                     });
                 }
 
-                sheetRowsDict[sheet.SheetID] = rows;
+                sheetRowsDict[sheet] = rows;
             }
 
-            // 2. إدراج الموظفين الجدد المسندين لهذا المقيم في الشهر المختار تلقائياً داخل الورقة المطابقة
+            // 2. إدراج الموظفين الجدد المسندين لهذا المقيم في الشهر المختار تلقائياً داخل الورقة المطابقة (أو توليد ورقة بالذاكرة فقط دون تعديل القالب الموروث في قاعدة البيانات)
+            var allowedEvalCatIds = effWeights.Where(w => w.GroupID == groupId).Select(w => w.CategoryID).ToHashSet();
             var remainingEmps = eligibleEmpIds
                 .Where(id => !placedEmpIds.Contains(id) && contEmpMap.ContainsKey(id))
                 .Select(id => contEmpMap[id])
@@ -1246,10 +1363,23 @@ namespace SchoolEvaluationERP.Services
                     : (sheets.FirstOrDefault(s => s.TargetCategoryID == emp.CategoryID && s.TargetBranchID.HasValue && s.TargetBranchID.Value == emp.BranchID)
                        ?? sheets.FirstOrDefault(s => s.TargetCategoryID == emp.CategoryID && (!s.TargetBranchID.HasValue || s.TargetBranchID.Value <= 0)));
 
+                if (matchedSheet == null && !isSys && !isMonthLocked && allowedEvalCatIds.Contains(emp.CategoryID))
+                {
+                    matchedSheet = TemplateSheetModel.CreateDefault(
+                        emp.CategoryName,
+                        emp.CategoryID,
+                        emp.CategoryName,
+                        null,
+                        "جميع الفروع (كلاهما)",
+                        sheets.Count + 1);
+                    sheets.Add(matchedSheet);
+                    sheetRowsDict[matchedSheet] = new List<SheetEmployeeRowModel>();
+                }
+
                 if (matchedSheet == null) continue;
 
                 placedEmpIds.Add(emp.EmployeeID);
-                sheetRowsDict[matchedSheet.SheetID].Add(new SheetEmployeeRowModel
+                sheetRowsDict[matchedSheet].Add(new SheetEmployeeRowModel
                 {
                     EmployeeID = emp.EmployeeID,
                     EvaluationName = emp.EvaluationName,
@@ -1266,10 +1396,10 @@ namespace SchoolEvaluationERP.Services
                 });
             }
 
-            bool hasAnyNonEmptySheet = sheets.Any(s => sheetRowsDict[s.SheetID].Count > 0);
+            bool hasAnyNonEmptySheet = sheets.Any(s => sheetRowsDict[s].Count > 0);
             foreach (var sheet in sheets)
             {
-                var rows = sheetRowsDict[sheet.SheetID];
+                var rows = sheetRowsDict[sheet];
                 if (!isSys && hasAnyNonEmptySheet && rows.Count == 0)
                     continue;
 
@@ -1283,7 +1413,123 @@ namespace SchoolEvaluationERP.Services
             return model;
         }
 
-        public async Task<(bool IsSuccess, string Message, int SavedTemplateId)> SaveTemplateAsync(TemplateFullModel model, int? evalYear = null, int? evalMonth = null)
+        private static async Task<int> GetMaxSystemActivePeriodKeyAsync(SqlConnection conn, SqlTransaction? tx = null)
+        {
+            int nowKey = (DateTime.Now.Year * 100) + DateTime.Now.Month;
+            int? dbMax = await conn.ExecuteScalarAsync<int?>(@"
+                SELECT MAX(PeriodKey)
+                FROM (
+                    SELECT (EvalYear * 100 + EvalMonth) AS PeriodKey FROM dbo.MonthlyEvaluatorTemplates
+                    UNION ALL
+                    SELECT (EvalYear * 100 + EvalMonth) AS PeriodKey FROM dbo.EvaluationRecords
+                    UNION ALL
+                    SELECT (EvalYear * 100 + EvalMonth) AS PeriodKey FROM dbo.MonthlyClosedReports WHERE IsLocked = 1
+                    UNION ALL
+                    SELECT (EvalYear * 100 + EvalMonth) AS PeriodKey FROM dbo.MonthlyEmployeeSnapshots
+                ) P", transaction: tx);
+
+            return Math.Max(nowKey, dbMax ?? nowKey);
+        }
+
+        private static async Task SyncEvaluatorCurrentVersionFlagAsync(SqlConnection conn, int evaluatorId, SqlTransaction? tx = null)
+        {
+            var latestMet = await conn.QueryFirstOrDefaultAsync<dynamic>(@"
+                SELECT TOP 1 TemplateID
+                FROM dbo.MonthlyEvaluatorTemplates
+                WHERE EvaluatorID = @EvalID
+                ORDER BY (EvalYear * 100 + EvalMonth) DESC, MonthlyEvalTemplateID DESC",
+                new { EvalID = evaluatorId }, tx);
+
+            if (latestMet != null && (int)latestMet.TemplateID <= 0)
+            {
+                await conn.ExecuteAsync(
+                    "UPDATE dbo.Templates SET IsCurrentVersion = 0 WHERE EvaluatorID = @EvalID",
+                    new { EvalID = evaluatorId }, tx);
+                return;
+            }
+
+            var latestTid = await conn.ExecuteScalarAsync<int?>(@"
+                SELECT TOP 1 t.TemplateID
+                FROM dbo.Templates t
+                LEFT JOIN (
+                    SELECT TemplateID, MAX(EvalYear * 100 + EvalMonth) AS MaxPeriod
+                    FROM dbo.MonthlyEvaluatorTemplates
+                    WHERE EvaluatorID = @EvalID AND TemplateID > 0
+                    GROUP BY TemplateID
+                ) met ON met.TemplateID = t.TemplateID
+                WHERE t.EvaluatorID = @EvalID AND t.IsDeleted = 0
+                ORDER BY ISNULL(met.MaxPeriod, 0) DESC, t.VersionNumber DESC, t.TemplateID DESC",
+                new { EvalID = evaluatorId }, tx);
+
+            if (latestTid.HasValue && latestTid.Value > 0)
+            {
+                await conn.ExecuteAsync(@"
+                    UPDATE dbo.Templates
+                    SET IsCurrentVersion = CASE WHEN TemplateID = @LatestTID THEN 1 ELSE 0 END
+                    WHERE EvaluatorID = @EvalID AND IsDeleted = 0;",
+                    new { EvalID = evaluatorId, LatestTID = latestTid.Value }, tx);
+            }
+        }
+
+        public async Task<TemplateSaveScopeImpactInfo> InspectSaveScopeImpactAsync(int evaluatorId, int year, int month)
+        {
+            var info = new TemplateSaveScopeImpactInfo();
+            if (evaluatorId <= 0) return info;
+
+            using var conn = new SqlConnection(_connectionString);
+            await EnsureSchemaUpToDateAsync(conn);
+            await EnsureMonthlyTemplatesSeededAsync(conn);
+
+            int reqKey = (year * 100) + month;
+            int maxKey = await GetMaxSystemActivePeriodKeyAsync(conn);
+            if (reqKey >= maxKey)
+            {
+                info.IsPastMonth = false;
+                return info;
+            }
+
+            info.IsPastMonth = true;
+
+            var lockedPeriods = (await conn.QueryAsync<int>(@"
+                SELECT (EvalYear * 100 + EvalMonth)
+                FROM dbo.MonthlyClosedReports
+                WHERE IsLocked = 1 AND (EvalYear * 100 + EvalMonth) > @ReqKey",
+                new { ReqKey = reqKey })).ToHashSet();
+
+            var evaluatedPeriods = (await conn.QueryAsync<int>(@"
+                SELECT DISTINCT (EvalYear * 100 + EvalMonth)
+                FROM dbo.EvaluationRecords
+                WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) > @ReqKey",
+                new { EvalID = evaluatorId, ReqKey = reqKey })).ToHashSet();
+
+            var cursor = new DateTime(year, month, 1).AddMonths(1);
+            var endDate = new DateTime(maxKey / 100, maxKey % 100, 1);
+
+            while (cursor <= endDate)
+            {
+                int pKey = (cursor.Year * 100) + cursor.Month;
+                string label = $"{IncentiveCalculatorService.GetArabicMonthName(cursor.Month)} {cursor.Year}";
+                if (lockedPeriods.Contains(pKey) || evaluatedPeriods.Contains(pKey))
+                {
+                    info.ProtectedLaterMonthLabels.Add(label);
+                }
+                else
+                {
+                    info.OpenLaterMonthLabels.Add(label);
+                }
+                cursor = cursor.AddMonths(1);
+            }
+
+            // حتى لو كانت جميع الأشهر حتى الشهر الحالي مغلقة/مرصودة، تظل الأشهر القادمة مفتوحة للوراثة إذا رغب المستخدم
+            info.HasAnyOpenEditableLaterMonths = true;
+            return info;
+        }
+
+        public async Task<(bool IsSuccess, string Message, int SavedTemplateId)> SaveTemplateAsync(
+            TemplateFullModel model,
+            int? evalYear = null,
+            int? evalMonth = null,
+            PastMonthTemplateSaveScope pastMonthScope = PastMonthTemplateSaveScope.ThisMonthOnly)
         {
             bool isNew = model.TemplateID == 0;
             if (isNew && AuthService.CurrentSession?.IsAdmin != true)
@@ -1416,15 +1662,29 @@ namespace SchoolEvaluationERP.Services
                 }
                 else if (isNew)
                 {
+                    var priorMeta = await conn.QueryFirstOrDefaultAsync<dynamic>(@"
+                        SELECT TOP 1 TemplateGroupGuid, VersionNumber
+                        FROM dbo.Templates
+                        WHERE EvaluatorID = @EvalID AND IsDeleted = 0
+                        ORDER BY VersionNumber DESC, TemplateID DESC",
+                        new { EvalID = model.EvaluatorID }, tx);
+
+                    Guid effectiveGroupGuid = priorMeta != null
+                        ? (Guid)priorMeta.TemplateGroupGuid
+                        : (model.TemplateGroupGuid == Guid.Empty ? Guid.NewGuid() : model.TemplateGroupGuid);
+
+                    newVersionNumber = priorMeta != null ? ((int)priorMeta.VersionNumber + 1) : 1;
+
                     string insertTemplateSql = @"
                         INSERT INTO dbo.Templates (TemplateGroupGuid, EvaluatorID, VersionNumber, IsCurrentVersion, IsDeleted, CreatedByUserID)
-                        VALUES (@GroupGuid, @EvalID, 1, 1, 0, @UserID);
+                        VALUES (@GroupGuid, @EvalID, @Ver, 1, 0, @UserID);
                         SELECT CAST(SCOPE_IDENTITY() AS INT);";
 
                     targetTemplateId = await conn.ExecuteScalarAsync<int>(insertTemplateSql, new
                     {
-                        GroupGuid = model.TemplateGroupGuid == Guid.Empty ? Guid.NewGuid() : model.TemplateGroupGuid,
+                        GroupGuid = effectiveGroupGuid,
                         EvalID = model.EvaluatorID,
+                        Ver = newVersionNumber,
                         UserID = AuthService.CurrentSession?.UserID
                     }, tx);
 
@@ -1434,6 +1694,8 @@ namespace SchoolEvaluationERP.Services
                         ELSE
                             INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt) VALUES (@Y, @M, @EvalID, @TID, SYSDATETIME());",
                         new { Y = saveYear, M = saveMonth, EvalID = model.EvaluatorID, TID = targetTemplateId }, tx);
+
+                    await SyncEvaluatorCurrentVersionFlagAsync(conn, model.EvaluatorID, tx);
                 }
                 else
                 {
@@ -1455,16 +1717,29 @@ namespace SchoolEvaluationERP.Services
                         WHERE EvaluatorID = @EvalID AND EvalYear = @Y AND EvalMonth = @M",
                         new { EvalID = model.EvaluatorID, Y = saveYear, M = saveMonth }, tx);
 
-                    int laterMonthsCount = await conn.ExecuteScalarAsync<int>(@"
-                        SELECT
-                            (SELECT COUNT(1) FROM dbo.MonthlyEvaluatorTemplates WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) > @ReqKey)
-                          + (SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) > @ReqKey)",
-                        new { EvalID = model.EvaluatorID, ReqKey = savePeriodKey }, tx);
+                    int maxSystemPeriodKey = await GetMaxSystemActivePeriodKeyAsync(conn, tx);
+                    bool isPastMonth = savePeriodKey < maxSystemPeriodKey;
+                    bool applyToThisMonthOnly = isPastMonth && pastMonthScope == PastMonthTemplateSaveScope.ThisMonthOnly;
+                    savedForPastMonthOnly = applyToThisMonthOnly;
 
-                    bool isPastMonth = laterMonthsCount > 0;
-                    savedForPastMonthOnly = isPastMonth;
+                    // التقاط القوالب الفعالة للأشهر اللاحقة قبل التعديل لحمايتها بدقة
+                    var preSaveLaterEffectiveByKey = new Dictionary<int, int>();
+                    if (isPastMonth)
+                    {
+                        var cur = new DateTime(saveYear, saveMonth, 1).AddMonths(1);
+                        var endDt = new DateTime(maxSystemPeriodKey / 100, maxSystemPeriodKey % 100, 1);
+                        while (cur <= endDt)
+                        {
+                            var eff = await ResolveEffectiveTemplateIdForMonthAsync(conn, model.EvaluatorID, cur.Year, cur.Month, tx);
+                            if (eff.TemplateID > 0)
+                            {
+                                preSaveLaterEffectiveByKey[(cur.Year * 100) + cur.Month] = eff.TemplateID;
+                            }
+                            cur = cur.AddMonths(1);
+                        }
+                    }
 
-                    if (isPastMonth && prevEffective.TemplateID > 0)
+                    if (applyToThisMonthOnly && prevEffective.TemplateID > 0)
                     {
                         var nextMonthDate = new DateTime(saveYear, saveMonth, 1).AddMonths(1);
                         await conn.ExecuteAsync(@"
@@ -1479,7 +1754,7 @@ namespace SchoolEvaluationERP.Services
                             new { NY = nextMonthDate.Year, NM = nextMonthDate.Month, EvalID = model.EvaluatorID, PrevTID = prevEffective.TemplateID }, tx);
                     }
 
-                    bool mustCreateNewVersion = evalRecordsCount > 0 || usedByOtherMonthsCount > 0 || hasOwnMonthRow == 0;
+                    bool mustCreateNewVersion = evalRecordsCount > 0 || usedByOtherMonthsCount > 0 || hasOwnMonthRow == 0 || isPastMonth;
 
                     if (mustCreateNewVersion)
                     {
@@ -1490,7 +1765,7 @@ namespace SchoolEvaluationERP.Services
 
                         newVersionNumber = maxVer + 1;
 
-                        if (!isPastMonth)
+                        if (!applyToThisMonthOnly)
                         {
                             await conn.ExecuteAsync(
                                 "UPDATE dbo.Templates SET IsCurrentVersion = 0 WHERE TemplateID = @ID OR TemplateGroupGuid = @GroupGuid",
@@ -1507,7 +1782,7 @@ namespace SchoolEvaluationERP.Services
                             GroupGuid = model.TemplateGroupGuid,
                             EvalID = model.EvaluatorID,
                             Ver = newVersionNumber,
-                            IsCur = isPastMonth ? 0 : 1,
+                            IsCur = applyToThisMonthOnly ? 0 : 1,
                             UserID = AuthService.CurrentSession?.UserID
                         }, tx);
                     }
@@ -1524,6 +1799,81 @@ namespace SchoolEvaluationERP.Services
                         ELSE
                             INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt) VALUES (@Y, @M, @EvalID, @TID, SYSDATETIME());",
                         new { Y = saveYear, M = saveMonth, EvalID = model.EvaluatorID, TID = targetTemplateId }, tx);
+
+                    if (isPastMonth && pastMonthScope == PastMonthTemplateSaveScope.ThisMonthAndOpenSubsequentMonths)
+                    {
+                        var lockedSet = (await conn.QueryAsync<int>(@"
+                            SELECT (EvalYear * 100 + EvalMonth)
+                            FROM dbo.MonthlyClosedReports
+                            WHERE IsLocked = 1 AND (EvalYear * 100 + EvalMonth) > @ReqKey",
+                            new { ReqKey = savePeriodKey }, tx)).ToHashSet();
+
+                        var evaluatedSet = (await conn.QueryAsync<int>(@"
+                            SELECT DISTINCT (EvalYear * 100 + EvalMonth)
+                            FROM dbo.EvaluationRecords
+                            WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) > @ReqKey",
+                            new { EvalID = model.EvaluatorID, ReqKey = savePeriodKey }, tx)).ToHashSet();
+
+                        bool needResumeAfterProtected = false;
+                        var cur = new DateTime(saveYear, saveMonth, 1).AddMonths(1);
+                        var endDt = new DateTime(maxSystemPeriodKey / 100, maxSystemPeriodKey % 100, 1);
+
+                        while (cur <= endDt)
+                        {
+                            int pKey = (cur.Year * 100) + cur.Month;
+                            bool isProtectedMonth = lockedSet.Contains(pKey) || evaluatedSet.Contains(pKey);
+
+                            if (isProtectedMonth)
+                            {
+                                if (preSaveLaterEffectiveByKey.TryGetValue(pKey, out int keepTid) && keepTid > 0)
+                                {
+                                    await conn.ExecuteAsync(@"
+                                        IF EXISTS (SELECT 1 FROM dbo.MonthlyEvaluatorTemplates WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID)
+                                            UPDATE dbo.MonthlyEvaluatorTemplates SET TemplateID = @TID, UpdatedAt = SYSDATETIME() WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID;
+                                        ELSE
+                                            INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt) VALUES (@Y, @M, @EvalID, @TID, SYSDATETIME());",
+                                        new { Y = cur.Year, M = cur.Month, EvalID = model.EvaluatorID, TID = keepTid }, tx);
+                                }
+                                needResumeAfterProtected = true;
+                            }
+                            else
+                            {
+                                if (needResumeAfterProtected)
+                                {
+                                    await conn.ExecuteAsync(@"
+                                        IF EXISTS (SELECT 1 FROM dbo.MonthlyEvaluatorTemplates WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID)
+                                            UPDATE dbo.MonthlyEvaluatorTemplates SET TemplateID = @TID, UpdatedAt = SYSDATETIME() WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID;
+                                        ELSE
+                                            INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt) VALUES (@Y, @M, @EvalID, @TID, SYSDATETIME());",
+                                        new { Y = cur.Year, M = cur.Month, EvalID = model.EvaluatorID, TID = targetTemplateId }, tx);
+                                    needResumeAfterProtected = false;
+                                }
+                                else
+                                {
+                                    await conn.ExecuteAsync(@"
+                                        UPDATE dbo.MonthlyEvaluatorTemplates
+                                        SET TemplateID = @TID, UpdatedAt = SYSDATETIME()
+                                        WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID;",
+                                        new { Y = cur.Year, M = cur.Month, EvalID = model.EvaluatorID, TID = targetTemplateId }, tx);
+                                }
+                            }
+
+                            cur = cur.AddMonths(1);
+                        }
+
+                        if (needResumeAfterProtected)
+                        {
+                            var afterMax = endDt.AddMonths(1);
+                            await conn.ExecuteAsync(@"
+                                IF EXISTS (SELECT 1 FROM dbo.MonthlyEvaluatorTemplates WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID)
+                                    UPDATE dbo.MonthlyEvaluatorTemplates SET TemplateID = @TID, UpdatedAt = SYSDATETIME() WHERE EvalYear = @Y AND EvalMonth = @M AND EvaluatorID = @EvalID;
+                                ELSE
+                                    INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt) VALUES (@Y, @M, @EvalID, @TID, SYSDATETIME());",
+                                new { Y = afterMax.Year, M = afterMax.Month, EvalID = model.EvaluatorID, TID = targetTemplateId }, tx);
+                        }
+                    }
+
+                    await SyncEvaluatorCurrentVersionFlagAsync(conn, model.EvaluatorID, tx);
                 }
 
                 int sheetOrder = 1;
@@ -1770,27 +2120,48 @@ namespace SchoolEvaluationERP.Services
                         .Select(a => a.EmployeeID)
                         .ToHashSet();
 
-                    foreach (var chunk in keptEmployeeIdsInTemplate.Chunk(1000))
+                    // حفظ الاستثناءات بشكل معزول ومرتبط بنسخة القالب (TemplateID) حتى لا تتأثر الأشهر السابقة أبداً
+                    var inheritedExclusions = new HashSet<int>();
+                    if (model.TemplateID > 0 && model.TemplateID != targetTemplateId)
                     {
-                        await conn.ExecuteAsync(
-                            "DELETE FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID AND EmployeeID IN @Ids",
-                            new { EvalID = model.EvaluatorID, Ids = chunk }, tx);
+                        inheritedExclusions = (await conn.QueryAsync<int>(
+                            "SELECT EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @SrcTID",
+                            new { SrcTID = model.TemplateID }, tx)).ToHashSet();
+                    }
+                    else if (targetTemplateId > 0)
+                    {
+                        inheritedExclusions = (await conn.QueryAsync<int>(
+                            "SELECT EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @SrcTID",
+                            new { SrcTID = targetTemplateId }, tx)).ToHashSet();
                     }
 
-                    var existingEvalExcluded = (await conn.QueryAsync<int>(
-                        "SELECT EmployeeID FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
-                        new { EvalID = model.EvaluatorID }, tx)).ToHashSet();
+                    await conn.ExecuteAsync(
+                        "DELETE FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @TID",
+                        new { TID = targetTemplateId }, tx);
 
-                    var newlyEvalExcluded = contEmpsForExcl
-                        .Where(emp => assignedToThisEval.Contains(emp.EmployeeID)
-                                      && !keptEmployeeIdsInTemplate.Contains(emp.EmployeeID)
-                                      && !existingEvalExcluded.Contains(emp.EmployeeID))
-                        .Select(emp => emp.EmployeeID)
-                        .Distinct()
-                        .ToList();
+                    var finalExcludedForVersion = new HashSet<int>(
+                        inheritedExclusions.Where(empId => !keptEmployeeIdsInTemplate.Contains(empId)));
+
+                    foreach (var emp in contEmpsForExcl)
+                    {
+                        if (assignedToThisEval.Contains(emp.EmployeeID) && !keptEmployeeIdsInTemplate.Contains(emp.EmployeeID))
+                        {
+                            finalExcludedForVersion.Add(emp.EmployeeID);
+                        }
+                    }
 
                     await BulkInsertTwoIntColumnsAsync(
-                        conn, tx, "dbo.TemplateExcludedEmployees", "EvaluatorID", model.EvaluatorID, "EmployeeID", newlyEvalExcluded);
+                        conn, tx, "dbo.TemplateVersionExcludedEmployees", "TemplateID", targetTemplateId, "EmployeeID", finalExcludedForVersion.ToList());
+
+                    if (!savedForPastMonthOnly)
+                    {
+                        await conn.ExecuteAsync(
+                            "DELETE FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID",
+                            new { EvalID = model.EvaluatorID }, tx);
+
+                        await BulkInsertTwoIntColumnsAsync(
+                            conn, tx, "dbo.TemplateExcludedEmployees", "EvaluatorID", model.EvaluatorID, "EmployeeID", finalExcludedForVersion.ToList());
+                    }
                 }
 
                 await tx.CommitAsync();
@@ -1799,9 +2170,9 @@ namespace SchoolEvaluationERP.Services
                 string msg = isNew
                     ? $"✔ تم إنشاء وحفظ قالب التقييم لشهر ({saveMonthLabel}) بنجاح."
                     : savedForPastMonthOnly
-                        ? $"✔ تم حفظ نسخة قالب مستقلة لشهر ({saveMonthLabel} — النسخة v{newVersionNumber}) فقط، دون أي تأثير على الأشهر اللاحقة المعتمدة أو السابقة."
+                        ? $"✔ تم حفظ نسخة قالب مستقلة لشهر ({saveMonthLabel} — النسخة v{newVersionNumber}) فقط، دون أي تأثير على الأشهر اللاحقة أو السابقة."
                         : createdNewVersion
-                            ? $"✔ تم حفظ نسخة قالب مستقلة لشهر ({saveMonthLabel} — النسخة v{newVersionNumber}) بنجاح (وسترثها الأشهر القادمة تلقائياً مع بقاء الأشهر السابقة وتقييماتها محفوظة كما هي)."
+                            ? $"✔ تم حفظ نسخة قالب مستقلة ابتداءً من شهر ({saveMonthLabel} — النسخة v{newVersionNumber}) بنجاح (مع حماية جميع الأشهر المغلقة والمرصودة تلقائياً)."
                             : $"✔ تم حفظ التعديلات على قالب شهر ({saveMonthLabel}) بنجاح.";
 
                 return (true, msg, targetTemplateId);
@@ -1813,16 +2184,21 @@ namespace SchoolEvaluationERP.Services
             }
         }
 
-        public async Task<(bool IsSuccess, string Message)> DeleteTemplateAsync(int templateId)
+        public async Task<(bool IsSuccess, string Message)> DeleteTemplateAsync(
+            int templateId,
+            int? contextYear = null,
+            int? contextMonth = null)
         {
             if (!CheckPermission("delete", out string permErr))
                 return (false, permErr);
 
             using var conn = new SqlConnection(_connectionString);
             await EnsureSchemaUpToDateAsync(conn);
+            if (conn.State != ConnectionState.Open)
+                await conn.OpenAsync();
 
             int? ownerEvalId = await conn.ExecuteScalarAsync<int?>(
-                "SELECT EvaluatorID FROM dbo.Templates WHERE TemplateID = @ID",
+                "SELECT EvaluatorID FROM dbo.Templates WHERE TemplateID = @ID AND IsDeleted = 0",
                 new { ID = templateId });
 
             if (!ownerEvalId.HasValue || !await CanCurrentUserAccessEvaluatorAsync(conn, ownerEvalId.Value))
@@ -1840,19 +2216,230 @@ namespace SchoolEvaluationERP.Services
                 return (false, "هذا القالب يتبع مجموعة نظام افتراضية (الغياب / التأخير) ويتم إدارته تلقائياً وفق الفئات المخصصة له.");
             }
 
-            int evalCount = await conn.ExecuteScalarAsync<int>(
-                "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE TemplateID = @ID",
-                new { ID = templateId });
+            await EnsureMonthlyTemplatesSeededAsync(conn);
+            var (delYear, delMonth) = await ResolvePeriodOrLatestAsync(conn, contextYear, contextMonth);
+            int delKey = (delYear * 100) + delMonth;
+            string delMonthLabel = $"{IncentiveCalculatorService.GetArabicMonthName(delMonth)} {delYear} م";
 
-            if (evalCount > 0)
+            var lockState = await MonthlyPeriodConfigService.GetMonthLockStatusAsync(conn, delYear, delMonth);
+            if (lockState.IsLocked)
             {
-                await conn.ExecuteAsync("UPDATE dbo.Templates SET IsDeleted = 1, IsCurrentVersion = 0 WHERE TemplateID = @ID", new { ID = templateId });
-                return (true, "تم حذف القالب من القائمة النشطة مع الاحتفاظ بأرشيف التقييمات الشهرية السابقة المرتبطة به.");
+                return (false, $"عذراً، لا يمكن حذف قالب شهر ({delMonthLabel}) لأن الشهر معتمد ومغلق نهائياً.");
             }
-            else
+
+            // 1. التحقق من وجود تقييمات مدخلة في الشهر المحدد
+            int evalCountInSelectedMonth = await conn.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(1)
+                FROM dbo.EvaluationRecords
+                WHERE EvaluatorID = @EvalID AND EvalYear = @Y AND EvalMonth = @M",
+                new { EvalID = ownerEvalId.Value, Y = delYear, M = delMonth });
+
+            if (evalCountInSelectedMonth > 0)
             {
-                await conn.ExecuteAsync("DELETE FROM dbo.Templates WHERE TemplateID = @ID", new { ID = templateId });
-                return (true, "تم حذف قالب التقييم نهائياً بنجاح.");
+                return (false,
+                    $"عذراً، لا يمكن حذف هذا القالب في شهر ({delMonthLabel}) لأنه تم إدخال تقييمات فعلية فيه مسبقاً.\n\n" +
+                    "بما أن الشهر غير مقفل، يمكنك فقط التعديل على القالب عبر زر (✏ فتح وتعديل القالب) بدلاً من حذفه.");
+            }
+
+            // 2. التحقق من عدم وجود تقييمات مرصودة للمقيم في أشهر لاحقة بعد الشهر المراد الحذف منه
+            var laterEvalPeriods = (await conn.QueryAsync<dynamic>(@"
+                SELECT DISTINCT EvalYear, EvalMonth
+                FROM dbo.EvaluationRecords
+                WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) > @DelKey
+                ORDER BY EvalYear ASC, EvalMonth ASC",
+                new { EvalID = ownerEvalId.Value, DelKey = delKey })).ToList();
+
+            if (laterEvalPeriods.Count > 0)
+            {
+                string laterNames = string.Join(" ، ", laterEvalPeriods.Select(p =>
+                    $"{IncentiveCalculatorService.GetArabicMonthName((int)p.EvalMonth)} {(int)p.EvalYear}"));
+                return (false,
+                    $"عذراً، لا يمكن حذف القالب ابتداءً من شهر ({delMonthLabel}) وما بعده؛ لوجود تقييمات فعلية مرصودة لهذا المقيم في أشهر لاحقة ({laterNames}).");
+            }
+
+            // 3. التحقق من عدم وجود أشهر مغلقة لاحقة مرتبطة بقالب لهذا المقيم
+            int laterLockedMetCount = await conn.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(1)
+                FROM dbo.MonthlyEvaluatorTemplates met
+                INNER JOIN dbo.MonthlyClosedReports mcr
+                    ON mcr.EvalYear = met.EvalYear AND mcr.EvalMonth = met.EvalMonth AND mcr.IsLocked = 1
+                WHERE met.EvaluatorID = @EvalID AND met.TemplateID > 0 AND (met.EvalYear * 100 + met.EvalMonth) > @DelKey",
+                new { EvalID = ownerEvalId.Value, DelKey = delKey });
+
+            if (laterLockedMetCount > 0)
+            {
+                return (false, $"عذراً، لا يمكن حذف القالب من شهر ({delMonthLabel}) وما بعده لارتباطه بأشهر لاحقة معتمدة ومغلقة نهائياً.");
+            }
+
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                int priorHistoryCount = await conn.ExecuteScalarAsync<int>(@"
+                    SELECT
+                        (SELECT COUNT(1) FROM dbo.MonthlyEvaluatorTemplates WHERE EvaluatorID = @EvalID AND TemplateID > 0 AND (EvalYear * 100 + EvalMonth) < @DelKey)
+                      + (SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) < @DelKey)",
+                    new { EvalID = ownerEvalId.Value, DelKey = delKey }, tx);
+
+                if (priorHistoryCount > 0)
+                {
+                    // جمع معرفات النسخ المربوطة بالشهر المحدد أو ما بعده لتنظيف أي نسخة يتيمة غير مستخدمة في الأشهر السابقة
+                    var candidateOrphanTids = (await conn.QueryAsync<int>(@"
+                        SELECT DISTINCT TemplateID
+                        FROM dbo.MonthlyEvaluatorTemplates
+                        WHERE EvaluatorID = @EvalID AND TemplateID > 0 AND (EvalYear * 100 + EvalMonth) >= @DelKey",
+                        new { EvalID = ownerEvalId.Value, DelKey = delKey }, tx)).ToHashSet();
+
+                    // إزالة كافة روابط الشهر الحالي والأشهر اللاحقة، ثم وضع علامة الإيقاف (TemplateID = 0) ابتداءً من الشهر المحدد وما بعده
+                    await conn.ExecuteAsync(@"
+                        DELETE FROM dbo.MonthlyEvaluatorTemplates
+                        WHERE EvaluatorID = @EvalID AND (EvalYear * 100 + EvalMonth) >= @DelKey;
+
+                        INSERT INTO dbo.MonthlyEvaluatorTemplates (EvalYear, EvalMonth, EvaluatorID, TemplateID, UpdatedAt)
+                        VALUES (@Y, @M, @EvalID, 0, SYSDATETIME());",
+                        new { EvalID = ownerEvalId.Value, DelKey = delKey, Y = delYear, M = delMonth }, tx);
+
+                    foreach (int candTid in candidateOrphanTids)
+                    {
+                        int stillUsedInMet = await conn.ExecuteScalarAsync<int>(
+                            "SELECT COUNT(1) FROM dbo.MonthlyEvaluatorTemplates WHERE TemplateID = @TID",
+                            new { TID = candTid }, tx);
+
+                        int stillUsedInEvals = await conn.ExecuteScalarAsync<int>(
+                            "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE TemplateID = @TID",
+                            new { TID = candTid }, tx);
+
+                        if (stillUsedInMet == 0 && stillUsedInEvals == 0)
+                        {
+                            await conn.ExecuteAsync("DELETE FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @TID", new { TID = candTid }, tx);
+                            await conn.ExecuteAsync("DELETE FROM dbo.Templates WHERE TemplateID = @TID", new { TID = candTid }, tx);
+                        }
+                    }
+
+                    await SyncEvaluatorCurrentVersionFlagAsync(conn, ownerEvalId.Value, tx);
+                    await tx.CommitAsync();
+                    return (true,
+                        $"✔ تم حذف قالب المقيم ابتداءً من شهر ({delMonthLabel}) والأشهر التي تليه بنجاح (مع الاحتفاظ بقوالب وتقييمات الأشهر السابقة كما هي).");
+                }
+                else
+                {
+                    // لا يوجد أي سجل أو قالب في أشهر سابقة ولا توجد تقييمات نهائياً — حذف كامل ونظيف
+                    var allEvalTids = (await conn.QueryAsync<int>(@"
+                        SELECT t.TemplateID
+                        FROM dbo.Templates t
+                        WHERE t.EvaluatorID = @EvalID
+                          AND NOT EXISTS (SELECT 1 FROM dbo.EvaluationRecords er WHERE er.TemplateID = t.TemplateID)",
+                        new { EvalID = ownerEvalId.Value }, tx)).ToList();
+
+                    await conn.ExecuteAsync("DELETE FROM dbo.MonthlyEvaluatorTemplates WHERE EvaluatorID = @EvalID", new { EvalID = ownerEvalId.Value }, tx);
+                    if (allEvalTids.Count > 0)
+                    {
+                        await conn.ExecuteAsync("DELETE FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID IN @TIDs", new { TIDs = allEvalTids }, tx);
+                        await conn.ExecuteAsync("DELETE FROM dbo.Templates WHERE TemplateID IN @TIDs", new { TIDs = allEvalTids }, tx);
+                    }
+                    await conn.ExecuteAsync("DELETE FROM dbo.TemplateExcludedEmployees WHERE EvaluatorID = @EvalID", new { EvalID = ownerEvalId.Value }, tx);
+
+                    await tx.CommitAsync();
+                    return (true, $"✔ تم حذف قالب التقييم نهائياً من شهر ({delMonthLabel}) والأشهر التي تليه بنجاح.");
+                }
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return (false, $"تعذر حذف القالب: {ex.Message}");
+            }
+        }
+
+        public async Task<(bool IsSuccess, string Message, int InheritedTemplateId)> RevertMonthToInheritedTemplateAsync(
+            int evaluatorId,
+            int year,
+            int month)
+        {
+            if (!CheckPermission("update", out string permErr) && !CheckPermission("delete", out permErr))
+                return (false, permErr, 0);
+
+            using var conn = new SqlConnection(_connectionString);
+            await EnsureSchemaUpToDateAsync(conn);
+            if (conn.State != ConnectionState.Open)
+                await conn.OpenAsync();
+
+            if (!await CanCurrentUserAccessEvaluatorAsync(conn, evaluatorId))
+                return (false, "عذراً، لا تملك صلاحية تعديل هذا القالب لأنه غير مسند لحسابك.", 0);
+
+            var (isLocked, lockedBy, _) = await MonthlyPeriodConfigService.GetMonthLockStatusAsync(conn, year, month);
+            string monthLabel = $"{IncentiveCalculatorService.GetArabicMonthName(month)} {year} م";
+            if (isLocked)
+            {
+                return (false, $"لا يمكن التراجع عن قالب شهر ({monthLabel}) لأنه معتمد ومغلق نهائياً بواسطة ({lockedBy}).", 0);
+            }
+
+            int evalCountInMonth = await conn.ExecuteScalarAsync<int>(@"
+                SELECT COUNT(1) FROM dbo.EvaluationRecords
+                WHERE EvaluatorID = @EvalID AND EvalYear = @Y AND EvalMonth = @M",
+                new { EvalID = evaluatorId, Y = year, M = month });
+
+            if (evalCountInMonth > 0)
+            {
+                return (false,
+                    $"لا يمكن التراجع إلى القالب الموروث في شهر ({monthLabel}) لأنه تم إدخال درجات تقييم فعلية فيه.\n\n" +
+                    "بما أن الشهر غير مقفل، يمكنك التعديل على القالب مباشرة عند الحاجة.", 0);
+            }
+
+            await EnsureMonthlyTemplatesSeededAsync(conn);
+            var map = await ResolveEffectiveTemplatesMapForMonthAsync(conn, year, month, new[] { evaluatorId });
+            if (!map.TryGetValue(evaluatorId, out var curInfo) || !curInfo.IsOwnMonthVersion || curInfo.TemplateID <= 0)
+            {
+                return (false, $"قالب شهر ({monthLabel}) يرث بالفعل من الشهر السابق ولا توجد نسخة مخصصة للتراجع عنها.", 0);
+            }
+
+            if (!curInfo.HasPriorInheritableVersion)
+            {
+                return (false, $"لا توجد نسخة قالب سابقة قبل شهر ({monthLabel}) للتراجع إليها.", 0);
+            }
+
+            int ownTemplateId = curInfo.TemplateID;
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                await conn.ExecuteAsync(@"
+                    DELETE FROM dbo.MonthlyEvaluatorTemplates
+                    WHERE EvaluatorID = @EvalID AND EvalYear = @Y AND EvalMonth = @M",
+                    new { EvalID = evaluatorId, Y = year, M = month }, tx);
+
+                int otherMetRefs = await conn.ExecuteScalarAsync<int>(
+                    "SELECT COUNT(1) FROM dbo.MonthlyEvaluatorTemplates WHERE TemplateID = @TID",
+                    new { TID = ownTemplateId }, tx);
+
+                int evalRefs = await conn.ExecuteScalarAsync<int>(
+                    "SELECT COUNT(1) FROM dbo.EvaluationRecords WHERE TemplateID = @TID",
+                    new { TID = ownTemplateId }, tx);
+
+                int otherTemplatesExist = await conn.ExecuteScalarAsync<int>(
+                    "SELECT COUNT(1) FROM dbo.Templates WHERE EvaluatorID = @EvalID AND TemplateID <> @TID AND IsDeleted = 0",
+                    new { EvalID = evaluatorId, TID = ownTemplateId }, tx);
+
+                if (otherMetRefs == 0 && evalRefs == 0 && otherTemplatesExist > 0)
+                {
+                    await conn.ExecuteAsync("DELETE FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID = @TID", new { TID = ownTemplateId }, tx);
+                    await conn.ExecuteAsync("DELETE FROM dbo.Templates WHERE TemplateID = @TID", new { ID = ownTemplateId, TID = ownTemplateId }, tx);
+                }
+
+                await SyncEvaluatorCurrentVersionFlagAsync(conn, evaluatorId, tx);
+
+                var resolvedAfter = await ResolveEffectiveTemplateIdForMonthAsync(conn, evaluatorId, year, month, tx);
+                await tx.CommitAsync();
+
+                string inheritedFrom = (resolvedAfter.EffYear.HasValue && resolvedAfter.EffMonth.HasValue)
+                    ? $"{IncentiveCalculatorService.GetArabicMonthName(resolvedAfter.EffMonth.Value)} {resolvedAfter.EffYear.Value} م"
+                    : "القالب الأساسي السابق";
+
+                return (true,
+                    $"✔ تم التراجع بنجاح وإلغاء النسخة المخصصة لشهر ({monthLabel})؛ عاد القالب الآن ليرث تلقائياً من ({inheritedFrom}).",
+                    resolvedAfter.TemplateID);
+            }
+            catch (Exception ex)
+            {
+                await tx.RollbackAsync();
+                return (false, $"تعذر التراجع إلى القالب الموروث: {ex.Message}", 0);
             }
         }
 
@@ -1883,6 +2470,10 @@ namespace SchoolEvaluationERP.Services
             var effWeights = await MonthlyPeriodConfigService.GetEffectiveCategoryWeightsAsync(conn, year, month);
             var effAssigns = await MonthlyPeriodConfigService.GetEffectiveEmployeeAssignmentsAsync(conn, year, month);
 
+            var resolvedMap = await ResolveEffectiveTemplatesMapForMonthAsync(
+                conn, year, month, evaluators.Select(e => e.EvaluatorID));
+            var resolvedTids = resolvedMap.Values.Where(v => v.TemplateID > 0).Select(v => v.TemplateID).Distinct().ToList();
+
             var assignsByEval = effAssigns
                 .GroupBy(a => a.EvaluatorID)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.EmployeeID).ToHashSet());
@@ -1891,8 +2482,12 @@ namespace SchoolEvaluationERP.Services
                 .ToDictionary(g => g.Key, g => g.Select(x => x.CategoryID).ToHashSet());
             var sysExcluded = (await conn.QueryAsync<dynamic>("SELECT GroupID, EmployeeID FROM dbo.SystemTemplateExcludedEmployees"))
                 .Select(x => ((int)x.GroupID, (int)x.EmployeeID)).ToHashSet();
-            var tmplExcludedForExport = (await conn.QueryAsync<dynamic>("SELECT EvaluatorID, EmployeeID FROM dbo.TemplateExcludedEmployees"))
-                .Select(x => ((int)x.EvaluatorID, (int)x.EmployeeID)).ToHashSet();
+            var tmplVerExcludedForExport = resolvedTids.Count > 0
+                ? (await conn.QueryAsync<dynamic>(
+                    "SELECT TemplateID, EmployeeID FROM dbo.TemplateVersionExcludedEmployees WHERE TemplateID IN @TIDs",
+                    new { TIDs = resolvedTids }))
+                    .Select(x => ((int)x.TemplateID, (int)x.EmployeeID)).ToHashSet()
+                : new HashSet<(int, int)>();
 
             foreach (var eval in evaluators)
             {
@@ -1912,8 +2507,9 @@ namespace SchoolEvaluationERP.Services
                 {
                     assignsByEval.TryGetValue(eval.EvaluatorID, out var assignedSet);
                     assignedSet ??= new HashSet<int>();
+                    int effTid = resolvedMap.TryGetValue(eval.EvaluatorID, out var rm) ? rm.TemplateID : 0;
                     matched = contEmps
-                        .Where(e => assignedSet.Contains(e.EmployeeID) && !tmplExcludedForExport.Contains((eval.EvaluatorID, e.EmployeeID)))
+                        .Where(e => assignedSet.Contains(e.EmployeeID) && (effTid <= 0 || !tmplVerExcludedForExport.Contains((effTid, e.EmployeeID))))
                         .OrderBy(e => e.BranchName).ThenBy(e => e.CategoryID).ThenBy(e => e.EvaluationName)
                         .ToList();
                 }
