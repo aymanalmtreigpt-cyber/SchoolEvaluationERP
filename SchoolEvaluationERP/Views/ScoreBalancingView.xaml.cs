@@ -7,7 +7,9 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using SchoolEvaluationERP.Models;
 using SchoolEvaluationERP.Services;
 
@@ -26,6 +28,9 @@ namespace SchoolEvaluationERP.Views
         private int? _lastLoadedMonth;
         private EvaluationRecordSummaryDto? _lastLoadedRecord;
         private DashboardNavigationRequest? _pendingNavRequest;
+        private bool _isPercentageMode;
+        private DataGridColumn? _balancingColumn;
+        private string? _pendingInitialEditText;
 
         private bool CanEditCurrentWorkspace =>
             CanEditBalancing &&
@@ -53,14 +58,35 @@ namespace SchoolEvaluationERP.Views
                 : "💾 حفظ واعتماد نسب الموازنة";
         }
 
-        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
+        private void CommitActiveCellEdit()
         {
             try
             {
+                if (Keyboard.FocusedElement is TextBox focusedTb && IsDescendantOf(focusedTb, GridBalancingScores))
+                {
+                    focusedTb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                }
                 GridBalancingScores.CommitEdit(DataGridEditingUnit.Cell, true);
                 GridBalancingScores.CommitEdit(DataGridEditingUnit.Row, true);
             }
             catch { }
+        }
+
+        private static bool IsDescendantOf(DependencyObject? child, DependencyObject? ancestor)
+        {
+            if (child == null || ancestor == null) return false;
+            var current = child;
+            while (current != null)
+            {
+                if (ReferenceEquals(current, ancestor)) return true;
+                current = VisualTreeHelper.GetParent(current);
+            }
+            return false;
+        }
+
+        public async Task<bool> ConfirmSaveOrDiscardBeforeLeaveAsync(string actionLabel = "مغادرة الصفحة")
+        {
+            CommitActiveCellEdit();
 
             if (!HasUnsavedChanges)
                 return true;
@@ -95,6 +121,7 @@ namespace SchoolEvaluationERP.Views
             _pendingNavRequest = navRequest;
             _isInitializing = true;
             InitializeComponent();
+            UpdateBalancingModeUi();
             _isInitializing = false;
 
             Loaded += async (_, _) =>
@@ -102,6 +129,60 @@ namespace SchoolEvaluationERP.Views
                 InitializePeriodSelectors();
                 await LoadEvaluatorRecordsForPeriodAsync();
             };
+        }
+
+        private void BtnModeDegrees_Click(object sender, RoutedEventArgs e)
+        {
+            SetBalancingMode(isPercentage: false);
+        }
+
+        private void BtnModePercentage_Click(object sender, RoutedEventArgs e)
+        {
+            SetBalancingMode(isPercentage: true);
+        }
+
+        private void SetBalancingMode(bool isPercentage)
+        {
+            CommitActiveCellEdit();
+
+            _isPercentageMode = isPercentage;
+            UpdateBalancingModeUi();
+
+            if (_currentWorkspace != null)
+            {
+                foreach (var sh in _currentWorkspace.Sheets)
+                {
+                    foreach (var emp in sh.EmployeeRows)
+                    {
+                        emp.IsPercentageBalancingMode = _isPercentageMode;
+                    }
+                }
+            }
+
+            if (_balancingColumn != null)
+            {
+                _balancingColumn.Header = GetBalancingColumnHeader();
+            }
+        }
+
+        private string GetBalancingColumnHeader() => _isPercentageMode
+            ? "⚖ نسبة الموازنة (%)\n(+ زيادة / - تنقيص)"
+            : "⚖ موازنة بالدرجة\n(+ زيادة / - تنقيص)";
+
+        private void UpdateBalancingModeUi()
+        {
+            var primaryStyle = TryFindResource("PrimaryButton") as Style;
+            var secondaryStyle = TryFindResource("SecondaryButton") as Style;
+
+            if (primaryStyle != null && secondaryStyle != null)
+            {
+                BtnModeDegrees.Style = !_isPercentageMode ? primaryStyle : secondaryStyle;
+                BtnModePercentage.Style = _isPercentageMode ? primaryStyle : secondaryStyle;
+            }
+
+            string unitText = _isPercentageMode ? "%" : "درجة";
+            if (TxtBulkModeUnit != null) TxtBulkModeUnit.Text = unitText;
+            if (TxtIndividualModeUnit != null) TxtIndividualModeUnit.Text = unitText;
         }
 
         private void InitializePeriodSelectors()
@@ -299,6 +380,7 @@ namespace SchoolEvaluationERP.Views
                 {
                     foreach (var empRow in sh.EmployeeRows)
                     {
+                        empRow.IsPercentageBalancingMode = _isPercentageMode;
                         empRow.PropertyChanged -= BalancingDirtyRow_PropertyChanged;
                         empRow.PropertyChanged += BalancingDirtyRow_PropertyChanged;
                     }
@@ -332,6 +414,7 @@ namespace SchoolEvaluationERP.Views
         private void ActivateSheet(WeeklyEntrySheetModel sheet)
         {
             if (_currentWorkspace == null) return;
+            CommitActiveCellEdit();
             _activeSheet = sheet;
 
             string mName = IncentiveCalculatorService.GetArabicMonthName(_currentWorkspace.EvalMonth);
@@ -348,6 +431,7 @@ namespace SchoolEvaluationERP.Views
         private void RebuildBalancingDataGrid(bool canEdit)
         {
             GridBalancingScores.Columns.Clear();
+            _balancingColumn = null;
             if (_activeSheet == null) return;
 
             var wrapStyle = TryFindResource("WrappingCellTextStyle") as Style;
@@ -458,34 +542,81 @@ namespace SchoolEvaluationERP.Views
                 MinWidth = 95
             });
 
-            var deltaDisplayStyle = new Style(typeof(TextBlock));
-            deltaDisplayStyle.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Center));
-            deltaDisplayStyle.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
-            deltaDisplayStyle.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.Bold));
-            deltaDisplayStyle.Setters.Add(new Setter(TextBlock.FontSizeProperty, 14.5));
-            deltaDisplayStyle.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(180, 83, 9))));
+            var cellHostFactory = new FrameworkElementFactory(typeof(Grid));
+            cellHostFactory.SetValue(Grid.BackgroundProperty, Brushes.Transparent);
+            cellHostFactory.SetBinding(FrameworkElement.ToolTipProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingCellTooltip)));
 
-            var deltaEditStyle = new Style(typeof(TextBox));
-            deltaEditStyle.Setters.Add(new Setter(TextBox.TextAlignmentProperty, TextAlignment.Center));
-            deltaEditStyle.Setters.Add(new Setter(TextBox.VerticalContentAlignmentProperty, VerticalAlignment.Center));
-            deltaEditStyle.Setters.Add(new Setter(TextBox.FontWeightProperty, FontWeights.Bold));
-            deltaEditStyle.Setters.Add(new Setter(TextBox.FontSizeProperty, 14.5));
-            deltaEditStyle.Setters.Add(new Setter(TextBox.BackgroundProperty, new SolidColorBrush(Color.FromRgb(254, 243, 199))));
+            var pillBorderFactory = new FrameworkElementFactory(typeof(Border));
+            pillBorderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+            pillBorderFactory.SetValue(Border.PaddingProperty, new Thickness(7, 2, 7, 2));
+            pillBorderFactory.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            pillBorderFactory.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            pillBorderFactory.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            pillBorderFactory.SetBinding(Border.BackgroundProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingDeltaPillBgHex)));
+            pillBorderFactory.SetBinding(Border.BorderBrushProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingDeltaPillBorderHex)));
 
-            GridBalancingScores.Columns.Add(new DataGridTextColumn
+            var stackFactory = new FrameworkElementFactory(typeof(StackPanel));
+            stackFactory.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+            stackFactory.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            stackFactory.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+            var primaryTbFactory = new FrameworkElementFactory(typeof(TextBlock));
+            primaryTbFactory.SetValue(FrameworkElement.FlowDirectionProperty, FlowDirection.LeftToRight);
+            primaryTbFactory.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            primaryTbFactory.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+            primaryTbFactory.SetValue(TextBlock.FontSizeProperty, 14.0);
+            primaryTbFactory.SetBinding(TextBlock.TextProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingPrimaryText)));
+            primaryTbFactory.SetBinding(TextBlock.ForegroundProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingDeltaForegroundHex)));
+
+            var secondaryTbFactory = new FrameworkElementFactory(typeof(TextBlock));
+            secondaryTbFactory.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            secondaryTbFactory.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+            secondaryTbFactory.SetValue(TextBlock.FontSizeProperty, 12.0);
+            secondaryTbFactory.SetBinding(TextBlock.TextProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingSecondaryText)));
+            secondaryTbFactory.SetBinding(TextBlock.ForegroundProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingDeltaForegroundHex)));
+
+            stackFactory.AppendChild(primaryTbFactory);
+            stackFactory.AppendChild(secondaryTbFactory);
+            pillBorderFactory.AppendChild(stackFactory);
+            cellHostFactory.AppendChild(pillBorderFactory);
+
+            var cellDisplayTemplate = new DataTemplate(typeof(WeeklyScoreRowViewModel))
             {
-                Header = "⚖ نسبة الموازنة\n(+ زيادة / - تنقيص)",
-                Binding = new Binding("BalancingDeltaText")
-                {
-                    Mode = BindingMode.TwoWay,
-                    UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged
-                },
-                ElementStyle = deltaDisplayStyle,
-                EditingElementStyle = deltaEditStyle,
-                IsReadOnly = !canEdit,
-                Width = 135,
-                MinWidth = 125
+                VisualTree = cellHostFactory
+            };
+
+            var editTbFactory = new FrameworkElementFactory(typeof(TextBox));
+            editTbFactory.SetValue(FrameworkElement.FlowDirectionProperty, FlowDirection.LeftToRight);
+            editTbFactory.SetValue(TextBox.TextAlignmentProperty, TextAlignment.Center);
+            editTbFactory.SetValue(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center);
+            editTbFactory.SetValue(Control.FontWeightProperty, FontWeights.Bold);
+            editTbFactory.SetValue(Control.FontSizeProperty, 14.0);
+            editTbFactory.SetValue(Control.PaddingProperty, new Thickness(4, 2, 4, 2));
+            editTbFactory.SetValue(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(254, 243, 199)));
+            editTbFactory.SetValue(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(245, 158, 11)));
+            editTbFactory.SetValue(Control.BorderThicknessProperty, new Thickness(1.5));
+            editTbFactory.SetBinding(TextBox.TextProperty, new Binding(nameof(WeeklyScoreRowViewModel.BalancingCellEditText))
+            {
+                Mode = BindingMode.TwoWay,
+                UpdateSourceTrigger = UpdateSourceTrigger.LostFocus
             });
+            editTbFactory.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(BalancingEditTextBox_PreviewKeyDown));
+
+            var cellEditTemplate = new DataTemplate(typeof(WeeklyScoreRowViewModel))
+            {
+                VisualTree = editTbFactory
+            };
+
+            _balancingColumn = new DataGridTemplateColumn
+            {
+                Header = GetBalancingColumnHeader(),
+                CellTemplate = cellDisplayTemplate,
+                CellEditingTemplate = cellEditTemplate,
+                IsReadOnly = !canEdit,
+                Width = 152,
+                MinWidth = 140
+            };
+            GridBalancingScores.Columns.Add(_balancingColumn);
 
             var afterStyle = new Style(typeof(TextBlock));
             afterStyle.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Center));
@@ -643,13 +774,113 @@ namespace SchoolEvaluationERP.Views
             }
         }
 
+        private void GridBalancingScores_BeginningEdit(object sender, DataGridBeginningEditEventArgs e)
+        {
+            if (!CanEditCurrentWorkspace || (e.Row.Item is WeeklyScoreRowViewModel row && row.HasAnyEmptyCriteria))
+            {
+                e.Cancel = true;
+            }
+        }
+
+        private void GridBalancingScores_PreparingCellForEdit(object sender, DataGridPreparingCellForEditEventArgs e)
+        {
+            var tb = FindVisualChild<TextBox>(e.EditingElement);
+            if (tb == null) return;
+
+            string? initial = _pendingInitialEditText;
+            _pendingInitialEditText = null;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                tb.Focus();
+                if (!string.IsNullOrEmpty(initial))
+                {
+                    tb.Text = initial;
+                    tb.CaretIndex = tb.Text.Length;
+                }
+                else
+                {
+                    tb.SelectAll();
+                }
+            }));
+        }
+
+        private void GridBalancingScores_PreviewTextInput(object sender, TextCompositionEventArgs e)
+        {
+            if (!CanEditCurrentWorkspace || _balancingColumn == null || _balancingColumn.IsReadOnly)
+                return;
+            if (e.OriginalSource is TextBox)
+                return;
+            if (string.IsNullOrEmpty(e.Text))
+                return;
+
+            string normalized = WeeklyScoreRowViewModel.NormalizeAsciiDigits(e.Text)
+                .Replace('٫', '.')
+                .Replace(',', '.')
+                .Replace('−', '-')
+                .Replace('–', '-');
+
+            char ch = normalized[0];
+            bool isNumericEditChar = (ch >= '0' && ch <= '9') || ch == '-' || ch == '+' || ch == '.';
+            if (!isNumericEditChar)
+                return;
+
+            if (GridBalancingScores.SelectedItem is not WeeklyScoreRowViewModel selectedRow || selectedRow.HasAnyEmptyCriteria)
+                return;
+
+            _pendingInitialEditText = normalized;
+            e.Handled = true;
+            GridBalancingScores.CurrentCell = new DataGridCellInfo(selectedRow, _balancingColumn);
+            GridBalancingScores.BeginEdit();
+        }
+
+        private void BalancingEditTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (sender is not TextBox tb) return;
+
+            if (e.Key == Key.Enter)
+            {
+                tb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+                GridBalancingScores.CommitEdit(DataGridEditingUnit.Cell, true);
+                GridBalancingScores.CommitEdit(DataGridEditingUnit.Row, true);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                GridBalancingScores.CancelEdit(DataGridEditingUnit.Cell);
+                e.Handled = true;
+            }
+        }
+
+        private static T? FindVisualChild<T>(DependencyObject? parent) where T : DependencyObject
+        {
+            if (parent == null) return null;
+            if (parent is T direct) return direct;
+
+            int count = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                var result = FindVisualChild<T>(child);
+                if (result != null) return result;
+            }
+            return null;
+        }
+
         private bool TryReadDeltaAmount(TextBox tb, out decimal amount)
         {
             amount = 0m;
-            string clean = WeeklyScoreRowViewModel.NormalizeAsciiDigits(tb.Text.Trim()).Replace(",", ".");
-            if (!decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal parsed) || parsed <= 0m)
+            string clean = WeeklyScoreRowViewModel.NormalizeAsciiDigits(tb.Text.Trim())
+                .Replace('٫', '.')
+                .Replace(",", ".")
+                .Replace("%", string.Empty)
+                .Replace("٪", string.Empty)
+                .Trim();
+
+            if (!decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal parsed) || parsed <= 0m || parsed > 100m)
             {
-                MessageBox.Show("يرجى إدخال مقدار رقمي أكبر من صفر (مثلاً: 5 أو 10).", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
+                string unitLabel = _isPercentageMode ? "نسبة مئوية بين 0.01% و 100%" : "مقدار درجات بين 0.01 و 100";
+                MessageBox.Show($"يرجى إدخال {unitLabel} (مثلاً: 5 أو 10).", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Warning);
                 tb.Focus();
                 tb.SelectAll();
                 return false;
@@ -658,58 +889,66 @@ namespace SchoolEvaluationERP.Views
             return true;
         }
 
+        private void ApplySignedAmountToEmployee(WeeklyScoreRowViewModel emp, decimal signedAmount)
+        {
+            if (emp.HasAnyEmptyCriteria) return;
+            if (_isPercentageMode)
+            {
+                emp.SetBalancingPercentage(signedAmount);
+            }
+            else
+            {
+                emp.SetBalancingDegrees(signedAmount);
+            }
+        }
+
         private void BtnIncreaseAllTemplate_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentWorkspace == null || !CanEditBalancing) return;
+            if (_currentWorkspace == null || !CanEditCurrentWorkspace) return;
             if (!TryReadDeltaAmount(TxtBulkDeltaValue, out decimal step)) return;
 
             foreach (var sheet in _currentWorkspace.Sheets)
             {
                 foreach (var emp in sheet.EmployeeRows)
                 {
-                    if (emp.HasAnyEmptyCriteria) continue;
-                    emp.BalancingDelta += step;
+                    ApplySignedAmountToEmployee(emp, +step);
                 }
             }
 
-            GridBalancingScores.Items.Refresh();
             UpdateLiveAveragesBadges();
         }
 
         private void BtnDecreaseAllTemplate_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentWorkspace == null || !CanEditBalancing) return;
+            if (_currentWorkspace == null || !CanEditCurrentWorkspace) return;
             if (!TryReadDeltaAmount(TxtBulkDeltaValue, out decimal step)) return;
 
             foreach (var sheet in _currentWorkspace.Sheets)
             {
                 foreach (var emp in sheet.EmployeeRows)
                 {
-                    if (emp.HasAnyEmptyCriteria) continue;
-                    emp.BalancingDelta -= step;
+                    ApplySignedAmountToEmployee(emp, -step);
                 }
             }
 
-            GridBalancingScores.Items.Refresh();
             UpdateLiveAveragesBadges();
         }
 
         private void BtnResetAllTemplateZero_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentWorkspace == null || !CanEditBalancing) return;
+            if (_currentWorkspace == null || !CanEditCurrentWorkspace) return;
 
-            var confirm = MessageBox.Show("هل تريد تصفير عمود نسبة الموازنة (0) لجميع الموظفين في قالب هذا المقيم؟", "تأكيد التصفير", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            var confirm = MessageBox.Show("هل تريد تصفير عمود الموازنة (0) لجميع الموظفين في قالب هذا المقيم؟", "تأكيد التصفير", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (confirm != MessageBoxResult.Yes) return;
 
             foreach (var sheet in _currentWorkspace.Sheets)
             {
                 foreach (var emp in sheet.EmployeeRows)
                 {
-                    emp.BalancingDelta = 0m;
+                    emp.ResetBalancingToZero();
                 }
             }
 
-            GridBalancingScores.Items.Refresh();
             UpdateLiveAveragesBadges();
         }
 
@@ -729,13 +968,13 @@ namespace SchoolEvaluationERP.Views
 
         private void BtnIncreaseSelectedEmp_Click(object sender, RoutedEventArgs e)
         {
-            if (_activeSheet == null || !CanEditBalancing) return;
+            if (_activeSheet == null || !CanEditCurrentWorkspace) return;
             if (!TryReadDeltaAmount(TxtIndividualDeltaValue, out decimal step)) return;
 
             var targets = GetTargetEmployeesForIndividualAction();
             if (targets.Count == 0)
             {
-                MessageBox.Show("يرجى البحث عن اسم الموظف أو تحديده من الجدول أولاً لزيادة نسبته.", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("يرجى البحث عن اسم الموظف أو تحديده من الجدول أولاً لزيادة موازنته.", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -748,22 +987,21 @@ namespace SchoolEvaluationERP.Views
 
             foreach (var emp in completedTargets)
             {
-                emp.BalancingDelta += step;
+                ApplySignedAmountToEmployee(emp, +step);
             }
 
-            GridBalancingScores.Items.Refresh();
             UpdateLiveAveragesBadges();
         }
 
         private void BtnDecreaseSelectedEmp_Click(object sender, RoutedEventArgs e)
         {
-            if (_activeSheet == null || !CanEditBalancing) return;
+            if (_activeSheet == null || !CanEditCurrentWorkspace) return;
             if (!TryReadDeltaAmount(TxtIndividualDeltaValue, out decimal step)) return;
 
             var targets = GetTargetEmployeesForIndividualAction();
             if (targets.Count == 0)
             {
-                MessageBox.Show("يرجى البحث عن اسم الموظف أو تحديده من الجدول أولاً لتنقيص نسبته.", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("يرجى البحث عن اسم الموظف أو تحديده من الجدول أولاً لتنقيص موازنته.", "تنبيه", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -776,16 +1014,15 @@ namespace SchoolEvaluationERP.Views
 
             foreach (var emp in completedTargets)
             {
-                emp.BalancingDelta -= step;
+                ApplySignedAmountToEmployee(emp, -step);
             }
 
-            GridBalancingScores.Items.Refresh();
             UpdateLiveAveragesBadges();
         }
 
         private void BtnResetSelectedEmp_Click(object sender, RoutedEventArgs e)
         {
-            if (_activeSheet == null || !CanEditBalancing) return;
+            if (_activeSheet == null || !CanEditCurrentWorkspace) return;
 
             var targets = GetTargetEmployeesForIndividualAction();
             if (targets.Count == 0)
@@ -796,10 +1033,9 @@ namespace SchoolEvaluationERP.Views
 
             foreach (var emp in targets)
             {
-                emp.BalancingDelta = 0m;
+                emp.ResetBalancingToZero();
             }
 
-            GridBalancingScores.Items.Refresh();
             UpdateLiveAveragesBadges();
         }
 
@@ -808,8 +1044,7 @@ namespace SchoolEvaluationERP.Views
             if (_currentWorkspace == null || !CanEditCurrentWorkspace)
                 return false;
 
-            GridBalancingScores.CommitEdit(DataGridEditingUnit.Cell, true);
-            GridBalancingScores.CommitEdit(DataGridEditingUnit.Row, true);
+            CommitActiveCellEdit();
 
             bool isSuccess;
             string message;

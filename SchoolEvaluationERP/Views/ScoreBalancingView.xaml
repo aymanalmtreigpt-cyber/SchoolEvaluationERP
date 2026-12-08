@@ -71,11 +71,32 @@
                         </WrapPanel>
 
                         <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="#F1F5F9" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="7" Padding="6,3" Margin="0,0,12,4" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="وضع الموازنة:" FontWeight="Bold" FontSize="12" Foreground="#1E293B" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                                    <Button x:Name="BtnModeDegrees"
+                                            Content="🔢 بالدرجة"
+                                            Height="28" Padding="12,0" Margin="0,0,4,0"
+                                            FontSize="12" FontWeight="Bold" Cursor="Hand"
+                                            ToolTip="وضع الدرجة: زيادة أو تنقيص درجات ثابتة مباشرة من مجموع الورقة (من 100)"
+                                            Click="BtnModeDegrees_Click"/>
+                                    <Button x:Name="BtnModePercentage"
+                                            Content="% بالنسبة المئوية"
+                                            Height="28" Padding="12,0"
+                                            FontSize="12" FontWeight="Bold" Cursor="Hand"
+                                            ToolTip="وضع النسبة المئوية: زيادة أو تنقيص نسبة مئوية تناسبية من درجة كل موظف قبل الموازنة"
+                                            Click="BtnModePercentage_Click"/>
+                                </StackPanel>
+                            </Border>
+
                             <TextBlock Text="⚖ موازنة جماعية لجميع موظفي القالب:" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,8,4"/>
 
                             <TextBlock Text="المقدار:" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,4"/>
-                            <TextBox x:Name="TxtBulkDeltaValue" Style="{StaticResource ModernTextBox}" Width="75" Height="33" Text="5"
-                                     FontWeight="Bold" TextAlignment="Center" Margin="0,0,8,4"/>
+                            <TextBox x:Name="TxtBulkDeltaValue" Style="{StaticResource ModernTextBox}" Width="70" Height="33" Text="5"
+                                     FontWeight="Bold" TextAlignment="Center" Margin="0,0,4,4"/>
+                            <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="5" Padding="8,0" Height="33" VerticalAlignment="Center" Margin="0,0,8,4">
+                                <TextBlock x:Name="TxtBulkModeUnit" Text="درجة" FontWeight="Bold" FontSize="12" Foreground="#1D4ED8" VerticalAlignment="Center"/>
+                            </Border>
 
                             <Button x:Name="BtnIncreaseAllTemplate" Content="➕ زيادة لجميع موظفي القالب (+)"
                                     Style="{StaticResource SecondaryButton}" Height="33" Padding="12,0" Margin="0,0,8,4"
@@ -106,8 +127,11 @@
                                 Click="BtnClearSearch_Click"/>
 
                         <TextBlock Text="مقدار للموظف المحدد:" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,6,4"/>
-                        <TextBox x:Name="TxtIndividualDeltaValue" Style="{StaticResource ModernTextBox}" Width="68" Height="33" Text="2"
-                                 FontWeight="Bold" TextAlignment="Center" Margin="0,2,6,4"/>
+                        <TextBox x:Name="TxtIndividualDeltaValue" Style="{StaticResource ModernTextBox}" Width="65" Height="33" Text="2"
+                                 FontWeight="Bold" TextAlignment="Center" Margin="0,2,4,4"/>
+                        <Border Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="5" Padding="8,0" Height="33" VerticalAlignment="Center" Margin="0,2,6,4">
+                            <TextBlock x:Name="TxtIndividualModeUnit" Text="درجة" FontWeight="Bold" FontSize="12" Foreground="#1D4ED8" VerticalAlignment="Center"/>
+                        </Border>
 
                         <Button x:Name="BtnIncreaseSelectedEmp" Content="➕ زيادة للموظف (+)"
                                 Style="{StaticResource SecondaryButton}" Height="33" Padding="10,0" FontSize="12" Margin="0,2,6,4"
@@ -134,7 +158,10 @@
                           SelectionMode="Extended"
                           SelectionUnit="FullRow"
                           HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Auto"/>
+                          VerticalScrollBarVisibility="Auto"
+                          BeginningEdit="GridBalancingScores_BeginningEdit"
+                          PreparingCellForEdit="GridBalancingScores_PreparingCellForEdit"
+                          PreviewTextInput="GridBalancingScores_PreviewTextInput"/>
 
                 <!-- 4: الشريط السفلي لأوراق القالب ومتوسط الورقة قبل وبعد الموازنة -->
                 <Border Grid.Row="4" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1.5" CornerRadius="8" Padding="12,8" Margin="0,8,0,0">

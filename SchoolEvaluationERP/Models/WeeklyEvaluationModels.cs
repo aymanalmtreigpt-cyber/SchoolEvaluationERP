@@ -43,6 +43,8 @@ namespace SchoolEvaluationERP.Models
         private int[] _maxScores = Array.Empty<int>();
         private int[] _criteriaIds = Array.Empty<int>();
         private decimal _balancingDelta;
+        private bool _isPercentageBalancingMode;
+        private decimal? _explicitPercentageValue;
 
         public int EmployeeID { get; set; }
         public int RowOrder { get; set; }
@@ -72,15 +74,87 @@ namespace SchoolEvaluationERP.Models
             get => _balancingDelta;
             set
             {
+                _explicitPercentageValue = null;
                 decimal clamped = Math.Clamp(Math.Round(value, 2, MidpointRounding.AwayFromZero), -100m, 100m);
-                if (_balancingDelta != clamped)
+                ApplyBalancingDeltaCore(clamped);
+            }
+        }
+
+        public bool IsPercentageBalancingMode
+        {
+            get => _isPercentageBalancingMode;
+            set
+            {
+                if (_isPercentageBalancingMode != value)
                 {
-                    _balancingDelta = clamped;
+                    _isPercentageBalancingMode = value;
                     OnPropertyChanged();
-                    OnPropertyChanged(nameof(BalancingDeltaText));
-                    OnPropertyChanged(nameof(BalancingDeltaDisplay));
-                    NotifyCalculatedFields();
+                    NotifyBalancingPresentationChanged();
                 }
+            }
+        }
+
+        public decimal EffectiveBalancingPercentage
+        {
+            get
+            {
+                if (_balancingDelta == 0m) return 0m;
+                if (_explicitPercentageValue.HasValue)
+                    return _explicitPercentageValue.Value;
+                decimal baseScore = RawCriteriaSumOutOf100;
+                if (baseScore <= 0m) return 0m;
+                return Math.Round((_balancingDelta / baseScore) * 100m, 2, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        public void SetBalancingDegrees(decimal degreesDelta)
+        {
+            if (HasAnyEmptyCriteria) return;
+            _explicitPercentageValue = null;
+            decimal clamped = Math.Clamp(Math.Round(degreesDelta, 2, MidpointRounding.AwayFromZero), -100m, 100m);
+            ApplyBalancingDeltaCore(clamped);
+        }
+
+        public void SetBalancingPercentage(decimal percentageDelta)
+        {
+            if (HasAnyEmptyCriteria) return;
+            decimal clampedPct = Math.Clamp(Math.Round(percentageDelta, 2, MidpointRounding.AwayFromZero), -100m, 100m);
+            decimal baseScore = RawCriteriaSumOutOf100;
+            if (baseScore <= 0m || clampedPct == 0m)
+            {
+                _explicitPercentageValue = null;
+                ApplyBalancingDeltaCore(0m);
+                return;
+            }
+
+            decimal computedDelta = Math.Clamp(
+                Math.Round(baseScore * (clampedPct / 100m), 2, MidpointRounding.AwayFromZero),
+                -100m,
+                100m);
+            _explicitPercentageValue = computedDelta == 0m ? null : clampedPct;
+            ApplyBalancingDeltaCore(computedDelta);
+        }
+
+        public void ResetBalancingToZero()
+        {
+            _explicitPercentageValue = null;
+            ApplyBalancingDeltaCore(0m);
+        }
+
+        private void ApplyBalancingDeltaCore(decimal clamped)
+        {
+            if (_balancingDelta != clamped)
+            {
+                _balancingDelta = clamped;
+                OnPropertyChanged(nameof(BalancingDelta));
+                OnPropertyChanged(nameof(BalancingDeltaText));
+                OnPropertyChanged(nameof(BalancingDeltaDisplay));
+                NotifyBalancingPresentationChanged();
+                NotifyCalculatedFields();
+            }
+            else
+            {
+                NotifyBalancingPresentationChanged();
             }
         }
 
@@ -89,23 +163,199 @@ namespace SchoolEvaluationERP.Models
             get => _balancingDelta.ToString("0.##", CultureInfo.InvariantCulture);
             set
             {
-                string clean = NormalizeAsciiDigits((value ?? "0").Trim()).Replace(",", ".");
-                if (clean.StartsWith("+")) clean = clean[1..].Trim();
-                if (string.IsNullOrWhiteSpace(clean) || clean == "-")
+                if (TryParseBalancingInput(value, out decimal parsed, out bool isEmptyOrZero))
                 {
-                    BalancingDelta = 0m;
-                    return;
-                }
-                if (decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal parsed))
-                {
-                    BalancingDelta = parsed;
+                    if (isEmptyOrZero) ResetBalancingToZero();
+                    else SetBalancingDegrees(parsed);
                 }
             }
         }
 
+        public string BalancingCellEditText
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria) return string.Empty;
+                decimal val = _isPercentageBalancingMode ? EffectiveBalancingPercentage : _balancingDelta;
+                return val.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+            set
+            {
+                if (HasAnyEmptyCriteria) return;
+                if (TryParseBalancingInput(value, out decimal parsed, out bool isEmptyOrZero))
+                {
+                    if (isEmptyOrZero)
+                    {
+                        ResetBalancingToZero();
+                    }
+                    else if (_isPercentageBalancingMode)
+                    {
+                        SetBalancingPercentage(parsed);
+                    }
+                    else
+                    {
+                        SetBalancingDegrees(parsed);
+                    }
+                }
+                else
+                {
+                    OnPropertyChanged(nameof(BalancingCellEditText));
+                }
+            }
+        }
+
+        private static bool TryParseBalancingInput(string? rawInput, out decimal parsed, out bool isEmptyOrZero)
+        {
+            parsed = 0m;
+            isEmptyOrZero = false;
+
+            string clean = NormalizeAsciiDigits((rawInput ?? string.Empty).Trim())
+                .Replace('٫', '.')
+                .Replace(',', '.')
+                .Replace('−', '-')
+                .Replace('–', '-')
+                .Replace("%", string.Empty)
+                .Replace("٪", string.Empty)
+                .Replace("درجات", string.Empty)
+                .Replace("درجة", string.Empty)
+                .Replace("درجه", string.Empty)
+                .Replace("د", string.Empty)
+                .Trim();
+
+            if (clean.EndsWith("-") && !clean.StartsWith("-"))
+            {
+                clean = "-" + clean[..^1].Trim();
+            }
+            if (clean.EndsWith("+") && !clean.StartsWith("+"))
+            {
+                clean = clean[..^1].Trim();
+            }
+            if (clean.StartsWith("+"))
+            {
+                clean = clean[1..].Trim();
+            }
+
+            if (string.IsNullOrWhiteSpace(clean) || clean == "-")
+            {
+                isEmptyOrZero = true;
+                return true;
+            }
+
+            if (decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal val))
+            {
+                parsed = val;
+                isEmptyOrZero = val == 0m;
+                return true;
+            }
+
+            return false;
+        }
+
+        public string BalancingPrimaryText
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria) return "—";
+                if (_isPercentageBalancingMode)
+                {
+                    if (_balancingDelta == 0m) return "0%";
+                    string sign = _balancingDelta > 0m ? "+" : "-";
+                    string absPct = Math.Abs(EffectiveBalancingPercentage).ToString("0.##", CultureInfo.InvariantCulture);
+                    return $"{sign}{absPct}%";
+                }
+                else
+                {
+                    if (_balancingDelta == 0m) return "0";
+                    string sign = _balancingDelta > 0m ? "+" : "-";
+                    string absDeg = Math.Abs(_balancingDelta).ToString("0.##", CultureInfo.InvariantCulture);
+                    return $"{sign}{absDeg}";
+                }
+            }
+        }
+
+        public string BalancingSecondaryText
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria || _balancingDelta == 0m)
+                    return string.Empty;
+
+                if (_isPercentageBalancingMode)
+                {
+                    string sign = _balancingDelta > 0m ? "+" : "-";
+                    string absDeg = Math.Abs(_balancingDelta).ToString("0.##", CultureInfo.InvariantCulture);
+                    return $" (\u200E{sign}{absDeg}\u200E\u200F د)";
+                }
+
+                return " د";
+            }
+        }
+
+        public string BalancingDeltaForegroundHex
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria) return "#94A3B8";
+                if (_balancingDelta > 0m) return "#047857";
+                if (_balancingDelta < 0m) return "#DC2626";
+                return "#64748B";
+            }
+        }
+
+        public string BalancingDeltaPillBgHex
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria || _balancingDelta == 0m) return "Transparent";
+                return _balancingDelta > 0m ? "#ECFDF5" : "#FEF2F2";
+            }
+        }
+
+        public string BalancingDeltaPillBorderHex
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria || _balancingDelta == 0m) return "Transparent";
+                return _balancingDelta > 0m ? "#A7F3D0" : "#FECACA";
+            }
+        }
+
+        public string BalancingCellTooltip
+        {
+            get
+            {
+                if (HasAnyEmptyCriteria)
+                    return "لم تكتمل درجات تقييم هذا الموظف بعد";
+
+                if (_balancingDelta == 0m)
+                {
+                    return _isPercentageBalancingMode
+                        ? "لا توجد موازنة (0%) — انقر مرتين لإدخال النسبة المئوية يدوياً (مثلاً: -10 أو 5)"
+                        : "لا توجد موازنة (0 درجة) — انقر مرتين لإدخال مقدار الدرجات يدوياً (مثلاً: -5 أو 5)";
+                }
+
+                string sign = _balancingDelta > 0m ? "+" : "-";
+                string pctTxt = $"{sign}{Math.Abs(EffectiveBalancingPercentage).ToString("0.##", CultureInfo.InvariantCulture)}%";
+                string degTxt = $"{sign}{Math.Abs(_balancingDelta).ToString("0.##", CultureInfo.InvariantCulture)}";
+                return $"قبل الموازنة: {RawCriteriaSumOutOf100:0.##} / 100  |  الموازنة: \u200E{pctTxt}\u200E (\u200E{degTxt}\u200E درجة)  |  بعد الموازنة: {RawTotalOutOf100:0.##} / 100";
+            }
+        }
+
+        private void NotifyBalancingPresentationChanged()
+        {
+            OnPropertyChanged(nameof(EffectiveBalancingPercentage));
+            OnPropertyChanged(nameof(BalancingCellEditText));
+            OnPropertyChanged(nameof(BalancingPrimaryText));
+            OnPropertyChanged(nameof(BalancingSecondaryText));
+            OnPropertyChanged(nameof(BalancingDeltaForegroundHex));
+            OnPropertyChanged(nameof(BalancingDeltaPillBgHex));
+            OnPropertyChanged(nameof(BalancingDeltaPillBorderHex));
+            OnPropertyChanged(nameof(BalancingCellTooltip));
+        }
+
         public string BalancingDeltaDisplay => _balancingDelta > 0m
-            ? $"+{_balancingDelta:0.##}"
-            : $"{_balancingDelta:0.##}";
+            ? $"\u200E+{_balancingDelta.ToString("0.##", CultureInfo.InvariantCulture)}\u200E"
+            : $"\u200E{_balancingDelta.ToString("0.##", CultureInfo.InvariantCulture)}\u200E";
 
         /// <summary>
         /// معادلة الخصم التدريجي المتساوي للغياب والتأخير:
@@ -139,6 +389,7 @@ namespace SchoolEvaluationERP.Models
             _maxScores = new int[count];
             _criteriaIds = new int[count];
             _balancingDelta = Math.Round(savedBalancingDelta, 2, MidpointRounding.AwayFromZero);
+            _explicitPercentageValue = null;
 
             for (int i = 0; i < count; i++)
             {
@@ -180,6 +431,7 @@ namespace SchoolEvaluationERP.Models
             OnPropertyChanged(nameof(BalancingDelta));
             OnPropertyChanged(nameof(BalancingDeltaText));
             OnPropertyChanged(nameof(BalancingDeltaDisplay));
+            NotifyBalancingPresentationChanged();
             NotifyCalculatedFields();
         }
 
@@ -398,6 +650,7 @@ namespace SchoolEvaluationERP.Models
             OnPropertyChanged(nameof(WeightedScore));
             OnPropertyChanged(nameof(RawTotalDisplay));
             OnPropertyChanged(nameof(WeightedScoreDisplay));
+            NotifyBalancingPresentationChanged();
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;
